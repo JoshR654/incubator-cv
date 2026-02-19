@@ -7,16 +7,24 @@ import time
 
 # Optional: prefer browser-side camera via WebRTC to avoid server-side camera locking.
 try:
-    from streamlit_webrtc import webrtc_streamer, VideoTransformerBase
+    from streamlit_webrtc import webrtc_streamer, VideoProcessorBase
+    import av
     HAVE_WRTC = True
 except Exception:
     HAVE_WRTC = False
 
 # Constants/Thresholds for torticollis detection
-ANGLE_THRESHOLD_EARS = 5
-ANGLE_THRESHOLD_RELATIVE = 5
-NORMAL_ANGLE = 0
+ANGLE_THRESHOLD_EARS: float = 5
+ANGLE_THRESHOLD_EYES: float = 5
+ANGLE_THRESHOLD_RELATIVE_NOSE: float = 5
+NORMAL_ANGLE_EARS_EYES: float = 0
+NORMAL_ANGLE_RELATIVE_NOSE: float = 90
+DISTANCE_THRESHOLD_EARS_SHOULDERS = 20
 
+# Colors
+green = (0, 255, 0)
+red = (0, 0, 255)
+blue = (255, 0, 0)
 
 @st.cache_resource
 def load_model():
@@ -48,144 +56,88 @@ def process_frame(frame, model):
             left_ear = person_xy[3]
             right_shoulder = person_xy[6]
             left_shoulder = person_xy[5]
+            nose = person_xy[0]
 
-            ear_dx = left_ear[0] - right_ear[0]
-            ear_dy = left_ear[1] - right_ear[1]
-            ear_angle = np.arctan2(ear_dy, ear_dx)
-            ear_angle_deg = np.degrees(ear_angle)
+            # Ear angle
+            ears_deteced = analyzeAngle(annotated_frame, left_ear, right_ear, "Ear Angle", NORMAL_ANGLE_EARS_EYES, ANGLE_THRESHOLD_EARS)
 
-            shoulder_midp_x = (left_shoulder[0] + right_shoulder[0]) // 2
-            eyes_midp_x = (left_eye[0] + right_eye[0]) // 2
-            relative_dx = eyes_midp_x - shoulder_midp_x
+            # Eye angle
+            eyes_detected = analyzeAngle(annotated_frame, right_eye, left_eye, "Eye Angle", NORMAL_ANGLE_EARS_EYES, ANGLE_THRESHOLD_EYES)
 
-            shoulder_midp_y = (left_shoulder[1] + right_shoulder[1]) // 2
-            eyes_midp_y = (left_eye[1] + right_eye[1]) // 2
-            relative_dy = eyes_midp_y - shoulder_midp_y
+            # Relative Eyes -> Nose angle
+            eyes_midp = np.ndarray([(right_eye[0] + left_eye[0]) // 2, (right_eye[1] + left_eye[1]) // 2])
+            eyes_nose_detected = analyzeAngle(annotated_frame, nose, eyes_midp, "Relative Eyes -> Nose", NORMAL_ANGLE_RELATIVE_NOSE, ANGLE_THRESHOLD_RELATIVE_NOSE)
 
-            shoulder_midp = (int(shoulder_midp_x), int(shoulder_midp_y))
-            eyes_midp = (int(eyes_midp_x), int(eyes_midp_y))
-
-            relative_angle = np.arctan2(relative_dy, relative_dx)
-            relative_angle_deg = np.degrees(relative_angle) + 90
-
-            torticollis_ears_detected = abs(ear_angle_deg - NORMAL_ANGLE) > ANGLE_THRESHOLD_EARS
-            torticollis_relative_detected = abs(relative_angle_deg - NORMAL_ANGLE) > ANGLE_THRESHOLD_RELATIVE
-
-            green = (0, 255, 0)
-            red = (0, 0, 255)
-
-            ears_color = red if torticollis_ears_detected else green
-            relative_color = red if torticollis_relative_detected else green
-
-            cv2.line(annotated_frame, (int(right_ear[0]), int(right_ear[1])), (int(left_ear[0]), int(left_ear[1])), ears_color, 2)
-            cv2.putText(annotated_frame, f"Ear Angle: {ear_angle_deg:.1f} deg",
-                        (int(right_ear[0]), int(right_ear[1]) - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, ears_color, 2)
-
-            cv2.line(annotated_frame, shoulder_midp, eyes_midp, relative_color, 2)
-            cv2.putText(annotated_frame, f"Rel Angle: {relative_angle_deg:.1f} deg",
-                        (eyes_midp[0], eyes_midp[1] - 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, relative_color, 2)
+            # Comparing Shoulder -> Ear distance
+            shoulder = compareDist(annotated_frame, np.ndarray([right_eye, right_shoulder], [left_eye, left_shoulder]))
+            
+            if sum([ears_deteced, eyes_detected, eyes_nose_detected, shoulder_ear_detected]) >= 3:
+                cv2.putText(annotated_frame, "Torticollis Detected!", (30, 30),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, red, 3)
 
     return annotated_frame
 
+def compareDist(annotated_frame, rightPair: np.ndarray, leftPair: np.ndarray) -> bool:
+    rightDist = dist(rightPair[0], rightPair[1])
+    leftDist = dist(leftPair[0], leftPair[1])
 
-def main_streamlit():
-    st.title('Torticollis Detection — Live Webcam')
+    detected = abs(rightDist - leftDist) > DISTANCE_THRESHOLD_EARS_SHOULDERS
 
-    # auto-load model (cached)
-    _ = load_model()
+    rightLonger = rightDist - leftDist > 0
 
-    # copy module-level flag into a local variable to avoid UnboundLocalError
-    have_wrtc = HAVE_WRTC
+    rightColor = blue if rightLonger else green
+    cv2.line(annotated_frame, rightPair[0], rightPair[1], rightColor, 2)
+    leftColor = green if rightLonger else blue
+    cv2.line(annotated_frame, leftPair[0], leftPair[1], leftColor, 2)
 
-    # session keys
-    if 'frame' not in st.session_state:
-        st.session_state['frame'] = None
-    if 'camera_thread' not in st.session_state:
-        st.session_state['camera_thread'] = None
+    return detected
 
-    # If WebRTC is available, use browser camera (recommended)
-    if have_wrtc:
-        st.write('Using browser camera via WebRTC (no page reloads).')
+def dist(firstPoint: np.ndarray, secondPoint: np.ndarray) -> float:
+    dx = abs(firstPoint[0] - secondPoint[0])
+    dy = abs(firstPoint[1] - secondPoint[1])
+    distance = np.sqrt(dx ** 2 + dy ** 2)
 
-        class YoloTransformer(VideoTransformerBase):
-            def __init__(self):
-                self.model = load_model()
+    return distance
 
-            def transform(self, frame):
-                img = frame.to_ndarray(format='bgr24')
-                h, w = img.shape[:2]
-                target_w = 640
-                if w > target_w:
-                    scale = target_w / float(w)
-                    small = cv2.resize(img, (target_w, int(h * scale)))
-                else:
-                    small = img
+def analyzeAngle(annotated_frame, firstPoint: np.ndarray, secondPoint: np.ndarray, detectionName: str, normalAngle: float, angleThreshold: float) -> bool:
+     # Measuring ear angle
+    dx = firstPoint[0] - secondPoint[0]
+    dy = firstPoint[1] - secondPoint[1]
+    angle = np.arctan2(dy, dx)
+    angle_deg = np.degrees(angle)
 
-                annotated_small = process_frame(small, self.model)
-                if annotated_small.shape[1] != w:
-                    annotated = cv2.resize(annotated_small, (w, h))
-                else:
-                    annotated = annotated_small
+    # Ear angle analysis
+    detected = abs(angle_deg - normalAngle) > angleThreshold
+    color = red if detected else green
+    cv2.line(annotated_frame, (int(firstPoint[0]), int(firstPoint[1])), (int(secondPoint[0]), int(secondPoint[1])), color, 2)
+    cv2.putText(annotated_frame, f"{detectionName}: {angle_deg:.1f} deg",
+                (int(secondPoint[0]), int(secondPoint[1]) - 10),
+    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
 
-                # Return BGR array (same format as `frame.to_ndarray(format='bgr24')`).
-                # Converting to RGB here caused colors to appear inverted in the browser.
-                return annotated
+    return detected
 
-        try:
-            webrtc_streamer(key='yolo-webrtc', video_transformer_factory=YoloTransformer,
-                            media_stream_constraints={"video": True, "audio": False})
-            return
-        except Exception as e:
-            st.error(f'WebRTC streamer failed: {e}. Falling back to server-side capture.')
-            have_wrtc = False
+class YoloProcessor(VideoProcessorBase):
+    def __init__(self):
+        self.model = load_model()
 
-    # Fallback: server-side continuous capture in a background thread (no meta-refresh)
-    def camera_loop(camera_index=0, sleep_s=0.03):
-        model = load_model()
-        cap = cv2.VideoCapture(camera_index)
-        if not cap.isOpened():
-            st.error('Could not open webcam on server fallback')
-            return
+    def recv(self, frame: av.VideoFrame) -> av.VideoFrame:
+        img = frame.to_ndarray(format="bgr24")
+        
+        # Process the image
+        annotated_img = process_frame(img, self.model)
+        
+        return av.VideoFrame.from_ndarray(annotated_img, format="bgr24")
 
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
-            # downscale for speed
-            h, w = frame.shape[:2]
-            target_w = 640
-            if w > target_w:
-                scale = target_w / float(w)
-                small = cv2.resize(frame, (target_w, int(h * scale)))
-            else:
-                small = frame
+def main():
+    st.title("Torticollis Detection")
+    
+    # This is the only thing that needs to run
+    webrtc_streamer(
+        key="torticollis-check",
+        video_processor_factory=YoloProcessor,
+        media_stream_constraints={"video": True, "audio": False},
+        async_processing=True, # Critical for keeping the UI responsive
+    )
 
-            annotated = process_frame(small, model)
-            st.session_state['frame'] = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
-            time.sleep(sleep_s)
-
-        try:
-            cap.release()
-        except Exception:
-            pass
-
-    # start thread if not running
-    t = st.session_state.get('camera_thread')
-    if t is None or not getattr(t, 'is_alive', lambda: False)():
-        t = threading.Thread(target=camera_loop, args=(0,), daemon=True)
-        st.session_state['camera_thread'] = t
-        t.start()
-
-    # display latest frame
-    frame_placeholder = st.empty()
-    frame = st.session_state.get('frame')
-    if frame is not None:
-        frame_placeholder.image(frame, channels='RGB')
-    else:
-        frame_placeholder.write('Starting webcam — please wait and allow permissions if using WebRTC.')
-
-
-if __name__ == '__main__':
-    main_streamlit()
+if __name__ == "__main__":
+    main()
