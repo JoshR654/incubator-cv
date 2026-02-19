@@ -19,12 +19,12 @@ RTC_CONFIGURATION = RTCConfiguration(
 )
 
 # Constants/Thresholds for torticollis detection
-ANGLE_THRESHOLD_EARS: float = 10
-ANGLE_THRESHOLD_EYES: float = 10
-ANGLE_THRESHOLD_RELATIVE_NOSE: float = 10
+ANGLE_THRESHOLD_EARS: float = 3
+ANGLE_THRESHOLD_EYES: float = 4
+ANGLE_THRESHOLD_RELATIVE_NOSE: float = 5
 NORMAL_ANGLE_EARS_EYES: float = 0
 NORMAL_ANGLE_RELATIVE_NOSE: float = 90
-DISTANCE_THRESHOLD_EARS_SHOULDERS = 30
+DISTANCE_THRESHOLD_EARS_SHOULDERS = 10
 
 # Colors
 green = (0, 255, 0)
@@ -96,6 +96,7 @@ def compareDist(annotated_frame, rightPair, leftPair) -> bool:
     # Draw lines
     cv2.line(annotated_frame, tuple(rightPair[0].astype(int)), tuple(rightPair[1].astype(int)), color, 2)
     cv2.line(annotated_frame, tuple(leftPair[0].astype(int)), tuple(leftPair[1].astype(int)), color, 2)
+    cv2.putText(annotated_frame, f"Delta {abs(distR-distL)}", (100,100), cv2.FONT_HERSHEY_COMPLEX, 1.2, (0,0,255), 3)
     
     return detected
 
