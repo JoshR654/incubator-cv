@@ -76,11 +76,13 @@ def process_frame(frame, model):
 
         # Shoulder-Ear Distance comparison
         shoulder_ear_detected = compareDist(annotated_frame, (right_ear, right_sh), (left_ear, left_sh))
-        
+
+        detected = sum([ears_detected, eyes_detected, eyes_nose_detected, shoulder_ear_detected]) >= 3
+    
         # Final Decision Logic
-        if sum([ears_detected, eyes_detected, eyes_nose_detected, shoulder_ear_detected]) >= 3:
+        if detected:
             cv2.putText(annotated_frame, "TORTICOLLIS DETECTED", (50, 50),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
     return annotated_frame
 
@@ -96,7 +98,7 @@ def compareDist(annotated_frame, rightPair, leftPair) -> bool:
     # Draw lines
     cv2.line(annotated_frame, tuple(rightPair[0].astype(int)), tuple(rightPair[1].astype(int)), color, 2)
     cv2.line(annotated_frame, tuple(leftPair[0].astype(int)), tuple(leftPair[1].astype(int)), color, 2)
-    cv2.putText(annotated_frame, f"Delta {abs(distR-distL)}", (100,100), cv2.FONT_HERSHEY_COMPLEX, 1.2, (0,0,255), 3)
+    # cv2.putText(annotated_frame, f"Delta {abs(distR-distL)}", (100,100), cv2.FONT_HERSHEY_COMPLEX, 1.2, (0,0,255), 3)
     
     return detected
 
@@ -134,17 +136,36 @@ class YoloProcessor(VideoProcessorBase):
 
 def main():
     st.title("Torticollis Detection")
-    webrtc_streamer(
-        key="torticollis-check",
-        video_processor_factory=YoloProcessor,
-        # This adds the "Select Device" dropdown and improves connection
-        rtc_configuration=RTC_CONFIGURATION, 
-        media_stream_constraints={
-            "video": True,
-            "audio": False
-        },
-        async_processing=True,
-    )
+    
+    # 1. Sidebar for selection
+    mode = st.sidebar.selectbox("Choose Input Mode", ["Webcam", "Upload Image"])
+    model = load_model()
+
+    if mode == "Webcam":
+        # WebRTC logic
+        webrtc_streamer(
+            key="torticollis-check",
+            video_processor_factory=YoloProcessor,
+            media_stream_constraints={"video": True, "audio": False},
+            async_processing=True,
+        )
+
+    else:
+        # Image Upload Logic
+        uploaded_file = st.file_uploader("Choose an image...", type=["jpg", "jpeg", "png"])
+        
+        if uploaded_file is not None:
+            # Convert the file to an OpenCV image
+            file_bytes = np.asarray(bytearray(uploaded_file.read()), dtype=np.uint8)
+            image = cv2.imdecode(file_bytes, 1)
+
+            # Run pipeline
+            annotated_image = process_frame(image, model)
+
+            # Display the result
+            # Streamlit needs RGB, OpenCV uses BGR
+            st.image(annotated_image, channels="BGR", use_container_width=True)
+            st.success("Analysis Complete")
 
 if __name__ == "__main__":
     main()
