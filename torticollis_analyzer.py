@@ -21,7 +21,6 @@ class TorticollisAnalyzer:
     def __init__(self, model_path):
         self.model = self.load_model(model_path)
         self.start = time.time()
-        self.detected = False
         self.detection_counter = 0
 
     def load_model(self, model_path):
@@ -39,7 +38,7 @@ class TorticollisAnalyzer:
             if results[1]: self.detection_counter += 1
 
         # Return the annotated frame and whether the detection counter is over 30
-        return (annotated_frame, self.get_detected())
+        return annotated_frame, self.get_detected()
 
     def reset_detection_counter(self):
         self.detection_counter = 0
@@ -53,7 +52,8 @@ class TorticollisAnalyzer:
         annotated_frame = frame.copy()
 
         for r in results:
-            if r.keypoints is None: continue
+            if r.keypoints is None or len(r.keypoints.data) == 0: 
+                return frame, False
             
             # Get keypoints and move to cpu once
             coords = r.keypoints.data[0].cpu().numpy()
