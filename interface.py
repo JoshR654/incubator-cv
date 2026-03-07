@@ -1,221 +1,147 @@
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QLabel, QVBoxLayout, 
-                             QHBoxLayout, QWidget, QPushButton, QFileDialog, QSizePolicy, QComboBox)
-from PyQt6.QtGui import QImage, QPixmap
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-import cv2
-import sys
-from torticollis_analyzer import TorticollisAnalyzer
-from respiratory_analyzer import RespiratoryAnalyzer
+from torticollis_seizure_analyzer import TorticollisSeizureAnalyzer
 from jaundice_analyzer import JaundiceAnalyzer
+from respiratory_analyzer import RespiratoryAnalyzer
+import sys
+import cv2
 import numpy as np
+import time
+from collections import deque
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, 
+                             QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout, QFileDialog, QGroupBox)
+from PyQt6.QtCore import QThread, pyqtSignal, Qt
+from PyQt6.QtGui import QImage, QPixmap
 
 class VideoWorker(QThread):
-    image_ready = pyqtSignal(object)
-    data_ready = pyqtSignal(int)
-    resp_ready = pyqtSignal(str) # New signal for Respiratory text
-    jaundice_ready = pyqtSignal(int)
+    image_ready = pyqtSignal(QImage, str)
+
+    def __init__(self, source=0, task="torticollis and seizure"):
+        super().__init__()
+        self.source = source
+        self.task = task
+        self.running = True
+        
+        if task == "torticollis and seizure": self.analyzer = TorticollisSeizureAnalyzer()
+        elif task == "jaundice": self.analyzer = JaundiceAnalyzer()
+        elif task == "respiratory": self.analyzer = RespiratoryAnalyzer()
 
     def run(self):
-        self.tilt_analyzer = TorticollisAnalyzer("yolo26n-pose.pt")
-        self.jaundice_analyzer = JaundiceAnalyzer()
-        
-        cap = cv2.VideoCapture(0)
-        while True:
+        cap = cv2.VideoCapture(self.source)
+        while self.running:
             ret, frame = cap.read()
-            if ret:
-                # 1. Run Torticollis
-                frame, tilt_detected = self.tilt_analyzer.analyze_detections(frame)
+            if not ret: 
+                time.sleep(0.1)
+                continue
 
-                # 3. Run Jaundice
-                frame, jaundice_score, status = self.jaundice_analyzer.process_frame(frame)
-                
-                # Send data back to GUI
-                self.image_ready.emit(frame)
-                self.data_ready.emit(self.tilt_analyzer.detection_counter)
-                self.jaundice_ready.emit(jaundice_score)
-            else:
-                break
+            processed_frame = self.analyzer.analyze_detections(frame)
+            self.emit_processed_frame(processed_frame)
+            
         cap.release()
 
-class CameraWorker(QThread):
-    image_ready = pyqtSignal(object)
-    data_ready = pyqtSignal(object)
-    
-    def __init__(self, camera_index, processing_function, reset_function):
-        super.__init__()
-        self.camera_index = camera_index
-        self.processing_function = processing_function
-        self.reset_function = reset_function
+    def emit_processed_frame(self, frame):
+        rgb_image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        h, w, ch = rgb_image.shape
+        qt_img = QImage(rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888)
+        self.image_ready.emit(qt_img, self.task)
+
+    def stop(self):
         self.running = False
+        self.wait()
 
-    def run(self):
-        cap = cv2.VideoCapture(self.camera_index)
-        while(self.running):
-            ret, frame = cap.read
-            if ret:
-                processing_frame, data = self.processing_function(frame)
+# --- MAIN INTERFACE ---
 
-                self.image_ready.emit(processing_frame)
-                self.data_ready.emit(data)
-
-    def reset_stats(self):
-        self.reset_function()
-
-
-class IncubatorInterface(QMainWindow):
+class NeonatalApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Incubator Monitoring System")
-        self.setStyleSheet("background-color: #121212; color: white;")
-        
-        # Initialize the analyzer for static uploads
-        # (The worker thread will have its own instance for live video)
-        self.tort_analyzer = TorticollisAnalyzer("yolo26n-pose.pt")
-        self.resp_analyzer = RespiratoryAnalyzer()
-        self.jaun_analyzer = JaundiceAnalyzer()
+        self.setWindowTitle("Global Neonatal Diagnostic Suite")
+        self.setStyleSheet("background-color: #1e1e2e; color: #cdd6f4; font-family: Arial;")
 
-        # UI Elements
-        self.video_label = QLabel("Select Source")
-        self.video_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.video_label.setStyleSheet("border: 1px solid #333; background: black;")
-        self.video_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-        self.video_label.setMinimumSize(640, 480)
-        
-        self.counter_label = QLabel("Detection Counter: 0")
+        # Layout Setup
+        main_widget = QWidget()
+        self.setCentralWidget(main_widget)
+        grid = QGridLayout(main_widget)
 
-        # Dropdown for source selection
-        self.source_dropdown = QComboBox()
-        self.source_dropdown.addItems(["Select an Option...", "Live Stream", "Uploaded Image"])
-        self.source_dropdown.currentIndexChanged.connect(self.handle_source_change)
-        
-        # Buttons
-        self.btn_reset = QPushButton("Reset Stats")
-        self.btn_reset.clicked.connect(self.reset_stats)
+        # Build UI Panels
+        self.feed_labels = {}
+        self.analyzers = {
+            "torticollis": TorticollisSeizureAnalyzer(),
+            "jaundice": JaundiceAnalyzer(),
+            "respiratory": RespiratoryAnalyzer()
+        }
 
-        # Respiratory Status 
-        self.resp_label = QLabel("Breathing: Waiting...")
+        # Define the three sections
+        sections = [
+            ("torticollis", "Torticollis & Seizure", 0, 0),
+            ("jaundice", "Jaundice Detection", 0, 1),
+            ("respiratory", "Respiratory Distress", 1, 0)
+        ]
 
-        # Jaundice Status
-        self.jaundice_label = QLabel("Analyzing Jaundice...")
+        for key, title, r, c in sections:
+            group = QGroupBox(title)
+            group.setStyleSheet("QGroupBox { font-weight: bold; border: 1px solid #45475a; margin-top: 10px; }")
+            vbox = QVBoxLayout()
+            
+            lbl = QLabel("Awaiting Feed...")
+            lbl.setFixedSize(600, 400)
+            lbl.setStyleSheet("background-color: black; border: 1px solid #313244;")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.feed_labels[key] = lbl
+            
+            btn = QPushButton(f"Upload Image for {title}")
+            btn.setStyleSheet("background-color: #89b4fa; color: #11111b; padding: 5px;")
+            # Use a lambda to capture the current key
+            btn.clicked.connect(lambda checked, k=key: self.upload_for_task(k))
+            
+            vbox.addWidget(lbl)
+            vbox.addWidget(btn)
+            group.setLayout(vbox)
+            
+            # For respiratory, we make it span 2 columns
+            if key == "respiratory":
+                grid.addWidget(group, r, c, 1, 2)
+            else:
+                grid.addWidget(group, r, c)
 
-        # Layout
-        layout = QHBoxLayout()
-        sidebar = QVBoxLayout()
-        sidebar.addWidget(QLabel("CONTROLS"))
-        sidebar.addWidget(self.source_dropdown)
-        sidebar.addSpacing(20)
-        sidebar.addWidget(self.counter_label)
-        sidebar.addWidget(self.btn_reset)
-        sidebar.addWidget(self.resp_label) 
-        sidebar.addWidget(self.jaundice_label) 
-        sidebar.addStretch()
+        # Initialize 3 Live Threads
+        self.threads = {
+            "torticollis": VideoWorker(0, "torticollis"),
+            "jaundice": VideoWorker(1, "jaundice"), 
+            "respiratory": VideoWorker(2, "respiratory")
+        }
 
-        layout.addWidget(self.video_label, stretch=4)
-        layout.addLayout(sidebar, stretch=1)
+        for thread in self.threads.values():
+            thread.image_ready.connect(self.update_screen)
+            thread.start()
 
-        container = QWidget()
-        container.setLayout(layout)
-        self.setCentralWidget(container)
+    def update_screen(self, qt_img, task):
+        pix = QPixmap.fromImage(qt_img).scaled(600, 400, Qt.AspectRatioMode.KeepAspectRatio)
+        self.feed_labels[task].setPixmap(pix)
 
-        self.jaun_worker = None # We'll start this only when 'Live' is clicked
-        self.tort_worker = None
-        self.resp_worker = None
+    def upload_for_task(self, task):
+        path, _ = QFileDialog.getOpenFileName(self, f"Select Image for {task}", "", "Images (*.jpg *.png *.jpeg)")
+        if path:
+            # 1. Stop the live thread for this specific task
+            if task in self.threads:
+                self.threads[task].stop()
+                del self.threads[task] # Remove from active threads
+            
+            # 2. Process the static image
+            img = cv2.imread(path)
+            if img is not None:
+                processed = self.analyzers[task].process_frame(img)
+                
+                # 3. Convert and display
+                rgb = cv2.cvtColor(processed, cv2.COLOR_BGR2RGB)
+                h, w, ch = rgb.shape
+                qt_img = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
+                self.update_screen(qt_img, task)
 
-    def handle_source_change(self, index):
-        # index = self.source_dropdown.currentIndex()
+    def closeEvent(self, event):
+        for thread in self.threads.values():
+            thread.stop()
+        event.accept()
 
-        if index == 1:
-            self.start_live_feed()
-
-        elif index == 2:
-            if self.workers_defined and self.workers_running():
-                self.stop_live_feed()
-            self.upload_image()
-
-        else:
-            if self.workers_defined() and self.workers_running():
-                self.stop_live_feed()
-
-    def workers_defined(self) -> bool:
-        return self.tort_worker and self.jaun_worker and self.resp_worker
-
-    def workers_running(self) -> bool:
-        return self.tort_worker.isRunning() and self.jaun_worker.isRunning() and self.resp_worker.isRunning()
-
-    def upload_image(self):
-        if self.workers_defined and self.workers_running():
-            self.stop_live_feed()
-
-        file_path, _ = QFileDialog.getOpenFileName(self, "Open Test Image", "", "Images (*.png *.jpg *.jpeg)")
-        if not file_path:
-            return
-
-        frame = cv2.imread(file_path)
-        if frame is None:
-            return
-
-        # Start with the raw frame
-        current_frame = frame.copy()
-
-        # STEP 1: Torticollis
-        # try:
-        current_frame = self.tilt_analyzer.process_frame(current_frame)[0]
-        current_frame = self.resp_analyzer.process_frame(current_frame)[0]
-        current_frame = self.jaundice_analyzer.process_frame(current_frame)[0]
-
-        # FINAL STEP: Send to UI
-        self.update_video(current_frame)
-
-    def stop_live_feed(self):
-        if self.workers_defined and self.workers_running():
-            self.worker.terminate
-            self.worker.wait
-            self.video_label.setText("Camera Stopped")
-
-    def start_live_feed(self):
-        if not self.workers_defined or not self.workers_running():
-            from interface import CameraWorker # Assuming your thread is in main_gui
-            self.jaun_worker = CameraWorker(0, self.jaun_analyzer.analyze_detections, self.jaun_analyzer.reset_detection_counter)
-            self.tort_worker = CameraWorker(0, self.tort_analyzer.analyze_detections, self.tort_analyzer.reset_detection_counter)
-            self.resp_worker = CameraWorker(0, self.resp_analyzer.analyze_detections, self.resp_analyzer.reset_detection_counter)
-            self.jaun_worker.image_ready.connect(self.update_video)
-            self.tort_worker.data_ready.connect(self.update_torticollis_stats)
-            self.resp_worker.data_ready.connect(self.update_resp_ui)
-            self.jaun_worker.data_ready.connect(self.update_jaundice_ui)
-            self.jaun_worker.image_ready
-            self.worker.start()
-        else:
-            self.worker.terminate()
-
-    def update_video(self, frame):
-        rgb_img = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        h, w, ch = rgb_img.shape
-        qt_img = QImage(rgb_img.data, w, h, ch * w, QImage.Format.Format_RGB888)
-
-        pixmap = QPixmap.fromImage(qt_img).scaled(
-            self.video_label.width(), self.video_label.height(), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation)
-        self.video_label.setPixmap(pixmap)
-
-    def update_resp_ui(self, status):
-        self.resp_label.setText(f"Breathing: {status.upper()}")
-        # You can even change the color based on the status!
-        if status == "ok":
-            self.resp_label.setStyleSheet("color: green;")
-        else:
-            self.resp_label.setStyleSheet("color: orange;")
-
-    def update_jaundice_ui(self, count):
-        self.jaundice_label.setText(f"Jaundice Detection: {count}")
-
-    def update_torticollis_stats(self, count):
-        self.counter_label.setText(f"Detection Counter: {count}")
-
-    def reset_stats(self):
-        self.tort_worker.reset_stats()
- 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    window = IncubatorInterface()
-    window.show()         # This makes the window visible
-    sys.exit(app.exec())  # This starts the loop that keeps the app running
+    window = NeonatalApp()
+    window.showMaximized()
+    sys.exit(app.exec())

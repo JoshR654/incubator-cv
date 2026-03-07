@@ -1,5 +1,6 @@
 import cv2
 import numpy as np
+import time
 
 class JaundiceAnalyzer:
     S_BETWEEN_READINGS = 0.5
@@ -40,11 +41,11 @@ class JaundiceAnalyzer:
         # 2. Create a skin mask (Simple heuristic)
         # We only want to analyze skin, not the incubator or blankets
         # Skin usually has specific ranges in 'a' and 'b'
-        skin_mask = cv2.inRange(lab_frame, np.array([0, 133, 77]), np.array([255, 173, 127]))
-        
+        eye_mask = self.get_eye_sclera_mask(lab_frame)
+
         # 3. Calculate mean 'b' (yellow) value within the skin area
-        yellow_pixels = cv2.bitwise_and(b, b, mask=skin_mask)
-        mean_yellow = cv2.mean(b, mask=skin_mask)[0]
+        yellow_pixels = cv2.bitwise_and(b, b, mask=eye_mask)
+        mean_yellow = cv2.mean(b, mask=eye_mask)[0]
         
         # 4. Normalize (Lab 'b' is usually offset by 128 in OpenCV)
         # Shift so that 0 is neutral
@@ -71,3 +72,16 @@ class JaundiceAnalyzer:
     
     def reset_detection_counter(self):
         self.detection_counter = 0
+
+    def get_eye_sclera_mask(self, frame):
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        
+        # Define range for "Yellowish-White"
+        # Hue: 20-35 (Yellow range)
+        # Saturation: 20-150 (Low to mid; avoids pure white and deep skin tones)
+        # Value: 150-255 (High; ensures we are looking at the bright part of the eye)
+        lower_yellow_white = np.array([20, 20, 150])
+        upper_yellow_white = np.array([35, 150, 255])
+        
+        mask = cv2.inRange(hsv, lower_yellow_white, upper_yellow_white)
+        return mask
