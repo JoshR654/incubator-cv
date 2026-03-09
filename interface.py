@@ -98,7 +98,6 @@ class NeonatalApp(QMainWindow):
         self.setWindowTitle("Neonatal Diagnostic Suite & Database")
         self.db = DatabaseManager()
         
-        # LOWERCASE KEYS for dictionary consistency
         self.analyzers = {
             "torticollis": TorticollisSeizureAnalyzer('yolo26n-pose.pt'),
             "jaundice": JaundiceAnalyzer(),
@@ -112,7 +111,6 @@ class NeonatalApp(QMainWindow):
         self.feed_labels = {}
         self.status_labels = {} 
 
-        # Unified task keys
         sections = [
             ("torticollis", "Torticollis/Seizure", 0, 0),
             ("jaundice", "Jaundice Detection", 0, 1),
@@ -123,34 +121,43 @@ class NeonatalApp(QMainWindow):
             group = QGroupBox(title)
             vbox = QVBoxLayout()
             
+            # 1. Image Feed
             lbl_img = QLabel("Loading...")
             lbl_img.setFixedSize(480, 360)
             lbl_img.setStyleSheet("background: black; border: 1px solid #444;")
             lbl_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.feed_labels[key] = lbl_img
+            vbox.addWidget(lbl_img)
             
-            # Use the 'key' (e.g., 'torticollis') to store the label
+            # 2. Status Labels
             self.status_labels[key] = QLabel(f"Status: Monitoring...")
             self.status_labels[key].setStyleSheet("font-weight: bold; color: #55ff55;")
-            
-            vbox.addWidget(lbl_img)
             vbox.addWidget(self.status_labels[key])
 
             if key == "torticollis":
-                # Explicitly add the 'seizure' label to the dictionary
                 self.status_labels["seizure"] = QLabel("Seizure Status: Monitoring...")
                 self.status_labels["seizure"].setStyleSheet("font-weight: bold; color: #55ff55;")
                 vbox.addWidget(self.status_labels["seizure"])
             
-            btn = QPushButton(f"Upload Image for {title}")
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            # Standardizing key passing
-            btn.clicked.connect(lambda chk, k=key: self.upload_for_task(k))
+            # 3. Action Buttons (Horizontal Layout)
+            btn_layout = QVBoxLayout()
             
-            vbox.addWidget(btn)
+            btn_upload = QPushButton("Upload Image")
+            btn_upload.clicked.connect(lambda chk, k=key: self.upload_for_task(k))
+            
+            # NEW: Reset Button
+            btn_reset = QPushButton("Reset Counter")
+            btn_reset.setStyleSheet("background-color: #44475a; color: white;")
+            btn_reset.clicked.connect(lambda chk, k=key: self.reset_analyzer_logic(k))
+            
+            btn_layout.addWidget(btn_upload)
+            btn_layout.addWidget(btn_reset)
+            
+            vbox.addLayout(btn_layout)
             group.setLayout(vbox)
             grid.addWidget(group, r, c)
 
+        # ... (Keep Thread initialization the same) ...
         self.threads = {}
         for i, key in enumerate(["torticollis", "jaundice", "respiratory"]):
             worker = VideoWorker(source=i, task=key, analyzer=self.analyzers[key])
@@ -158,6 +165,23 @@ class NeonatalApp(QMainWindow):
             worker.detection_update.connect(self.handle_detection)
             worker.start()
             self.threads[key] = worker
+
+    def reset_analyzer_logic(self, task):
+        """Calls the internal analyzer reset and clears the UI status."""
+        # 1. Call the method in the analyzer class
+        if task in self.analyzers:
+            self.analyzers[task].reset_detection_counter()
+            print(f"DEBUG: Internal counter reset for {task}")
+
+        # 2. Reset the main status label for this section
+        if task in self.status_labels:
+            self.status_labels[task].setText(f"{task.capitalize()}: Normal")
+            self.status_labels[task].setStyleSheet("color: #55ff55; font-weight: bold;")
+        
+        # 3. Special case: Reset seizure label if torticollis was reset
+        if task == "torticollis" and "seizure" in self.status_labels:
+            self.status_labels["seizure"].setText("Seizure: Normal")
+            self.status_labels["seizure"].setStyleSheet("color: #55ff55; font-weight: bold;")
 
     def update_screen(self, qt_img, task):
         if qt_img.isNull(): return
