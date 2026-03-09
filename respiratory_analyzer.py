@@ -4,6 +4,8 @@ import time
 from collections import deque
 
 class RespiratoryAnalyzer:
+    S_BETWEEN_READINGS = 60
+
     def __init__(self):
         # Configuration
         self.roi_ratio = 0.4
@@ -24,7 +26,7 @@ class RespiratoryAnalyzer:
         annotated_frame = frame.copy()
 
         # If the last reading was over a minute ago, read again
-        if elapsed > self.S_BETWEEEN_READINGS:
+        if elapsed > self.S_BETWEEN_READINGS:
             results = self.process_frame(frame)
             annotated_frame = results[0]
             # If the reading comes back positive, add to the detection counter
@@ -34,6 +36,20 @@ class RespiratoryAnalyzer:
 
         # Return the annotated frame and whether the detection counter is over 30
         return annotated_frame, self.get_detected()
+    
+    def analyze_single_frame(self, frame) -> tuple:
+        annotated_frame = frame.copy()
+
+        results = self.process_frame(frame)
+        annotated_frame = results[0]
+        # If the reading comes back positive, add to the detection counter
+        status = results[1][0]
+        detected = False
+        if not status == "ok" or not status == "unknown" or not status == "No data" or not status == "collecting" or not status == "..." or not status == "Stable rhythm":
+            detected = True
+
+        # Return the annotated frame and whether the detection comes back positive
+        return annotated_frame, detected
 
     def process_frame(self, frame):
         """

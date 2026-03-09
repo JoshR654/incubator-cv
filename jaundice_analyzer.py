@@ -19,7 +19,7 @@ class JaundiceAnalyzer:
         annotated_frame = frame.copy()
 
         # If the last reading was over a minute ago, read again
-        if elapsed > self.S_BETWEEEN_READINGS:
+        if elapsed > self.S_BETWEEN_READINGS:
             results = self.process_frame(frame)
             annotated_frame = results[0]
             # If the reading comes back positive, add to the detection counter
@@ -28,6 +28,20 @@ class JaundiceAnalyzer:
 
         # Return the annotated frame and whether the detection counter is over 30
         return annotated_frame, self.get_detected()
+    
+    def analyze_single_frame(self, frame) -> tuple:
+        annotated_frame = frame.copy()
+        detected = False
+
+        # If the last reading was over a minute ago, read again
+        results = self.process_frame(frame)
+        annotated_frame = results[0]
+        # If the reading comes back positive, add to the detection counter
+        if results[1][0] > self.YELLOW_THRESHOLD:
+            detected = True
+
+        # Return the annotated frame and whether the detection is positive at the moment
+        return annotated_frame, detected
     
     def process_frame(self, frame):
         """

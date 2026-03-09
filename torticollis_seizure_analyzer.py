@@ -11,7 +11,7 @@ class TorticollisSeizureAnalyzer:
     NORMAL_ANGLE_EARS_EYES: float = 0
     NORMAL_ANGLE_RELATIVE_NOSE: float = 90
     DISTANCE_THRESHOLD_EARS_SHOULDERS = 10
-    S_BETWEEEN_READINGS_TORTICOLLIS = 30
+    S_BETWEEEN_READINGS_TORTICOLLIS = 1
     S_BETWEEEN_READINGS_SEIZURE = 3
     SEIZURE_MOVEMENT_THRESHOLD = 10 # calculated in pixels per second
 
@@ -22,8 +22,9 @@ class TorticollisSeizureAnalyzer:
 
     def __init__(self, model_path):
         self.model = self.load_model(model_path)
-        self.start = time.time()
-        self.toticollis_detection_counter = 0
+        self.torticollis_start = time.time()
+        self.seizure_start = time.time()
+        self.torticollis_detection_counter = 0
         self.seizure_detection_counter = 0
         self.prev_keypoints = None
         self.last_seizure_reading = time.time()
@@ -32,32 +33,45 @@ class TorticollisSeizureAnalyzer:
         return YOLO(model_path)
     
     def analyze_detections(self, frame) -> tuple:
-        elapsed = time.time() - self.start
+        torticollis_elapsed = time.time() - self.torticollis_start
+        seizure_elapsed = time.time() - self.seizure_start
+        annotated_frame = frame.copy()
 
-        if elapsed > self.S_BETWEEEN_READINGS_SEIZURE or elapsed > self.S_BETWEEEN_READINGS_TORTICOLLIS or elapsed > self.S_BETWEEN_READINGS_JAUNDICE:
-            model_results = self.model(frame, verbose=False)
+        if seizure_elapsed > self.S_BETWEEEN_READINGS_SEIZURE or torticollis_elapsed > self.S_BETWEEEN_READINGS_TORTICOLLIS:
+            model_results = self.model(annotated_frame, verbose=False)
 
         # If the last reading was over a minute ago, read again
-        if elapsed > self.S_BETWEEEN_READINGS_TORTICOLLIS:
-            results = self.process_torticollis(frame, model_results)
+        if torticollis_elapsed > self.S_BETWEEEN_READINGS_TORTICOLLIS:
+            results = self.process_torticollis(annotated_frame, model_results)
             annotated_frame = results[0]
             # If the reading comes back positive, add to the detection counter
             if results[1]: self.torticollis_detection_counter += 1
+            self.torticollis_start = time.time()
 
-        if elapsed > self.S_BETWEEEN_READINGS_SEIZURE:
+        if seizure_elapsed > self.S_BETWEEEN_READINGS_SEIZURE:
             results = self.process_seizure(annotated_frame, model_results)
             annotated_frame = results[0]
             if results[1]: self.seizure_detection_counter += 1
+            self.seizure_start = time.time()
 
-        # Reset time counter for next time
-        self.start = time.time()
         # Return the annotated frame and whether the detection counter is over 30
-        return annotated_frame, self.get_torticollis_detected(), self.get_seizure_detected
+        return annotated_frame, (self.get_torticollis_detected(), self.get_seizure_detected())
+    
+    def analyze_single_frame(self, frame) -> tuple:
+        annotated_frame = frame.copy()
+        model_results = self.model(annotated_frame, verbose=False)
+
+        # Reading torticollis
+        # If the last reading was over a minute ago, read again
+        results_tort = self.process_torticollis(annotated_frame, model_results)
+        annotated_frame = results_tort[0]
+
+        # Return the annotated frame and whether the detections have come back positive
+        return annotated_frame, results_tort[1]
 
     def reset_detection_counter(self):
         self.torticollis_detection_counter = 0
         self.seizure_detection_counter = 0
-        self.jaundice_detection_counter = 0
 
     def get_torticollis_detected(self) -> bool:
         return self.torticollis_detection_counter > 30
@@ -66,42 +80,60 @@ class TorticollisSeizureAnalyzer:
         return self.seizure_detection_counter > 30
     
     def process_seizure(self, frame, model_results) -> tuple:
-        elapsed = self.last_seizure_reading - time.time()
-        status = "Active"
-        results = model_results
+        # 1. Calculate time difference correctly (Current - Last)
+        current_time = time.time()
+        elapsed = current_time - self.last_seizure_reading
+        
         annotated_frame = frame.copy()
         detected = False
+        
+        # Ensure elapsed is not zero to avoid DivisionByZero errors
+        if elapsed <= 0:
+            elapsed = 0.001 
 
-        for r in results:
+        for r in model_results:
+            # Check if keypoints were actually detected
             if r.keypoints is None or len(r.keypoints.data) == 0: 
-                return frame, False
+                continue # Skip to next result if empty
             
-            # Get keypoints and move to cpu once
+            # Get keypoints and move to cpu
             coords = r.keypoints.data[0].cpu().numpy()
 
-            if coords.shape[0] < 7 and self.prev_keypoints is not None: continue
-            # 1. Focus on limb keypoints (Indices: 9, 10 for wrists; 15, 16 for ankles)
+            # --- THE FIX: Handle the first frame or missing data ---
+            if self.prev_keypoints is None:
+                self.prev_keypoints = coords
+                self.last_seizure_reading = current_time
+                return annotated_frame, False 
+
+            # Ensure coords has enough keypoints for the indices we want
+            if coords.shape[0] < 17: 
+                continue
+
+            # 2. Focus on limb keypoints (Wrists: 9, 10; Ankles: 15, 16)
             limb_indices = [9, 10, 15, 16]
-            current_limbs = coords[limb_indices, :2]  # Only X, Y
-            prev_limbs = self.prev_keypoints[limb_indices, :2]
+            try:
+                current_limbs = coords[limb_indices, :2]
+                prev_limbs = self.prev_keypoints[limb_indices, :2]
 
-            # 2. Calculate Euclidean Distance (Movement)
-            distances = np.linalg.norm(current_limbs - prev_limbs, axis=1)
-            movement_index = np.mean(distances)
+                # 3. Calculate Euclidean Distance and Velocity
+                distances = np.linalg.norm(current_limbs - prev_limbs, axis=1)
+                movement_index = np.mean(distances)
+                average_velocity = movement_index / elapsed
 
-            average_velocity = movement_index / elapsed
-
-            # 3. Check if baby is "Still"
-            detected = average_velocity > self.SEIZURE_MOVEMENT_THRESHOLD
-
-            if detected:
-                cv2.putText(frame, "HIGH MOVEMENT ALERT", (50, 100), 
-                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+                # 4. Check against Threshold
+                if average_velocity > self.SEIZURE_MOVEMENT_THRESHOLD:
+                    detected = True
+                    cv2.putText(annotated_frame, "HIGH MOVEMENT ALERT", (50, 100), 
+                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+            except Exception as e:
+                print(f"Error calculating movement: {e}")
+                continue
                 
+        # 5. Update state for the next frame
         self.prev_keypoints = coords
-        self.last_seizure_reading = time.time()
+        self.last_seizure_reading = current_time
 
-        return (annotated_frame, detected)
+        return annotated_frame, detected
 
 
     def process_torticollis(self, frame, model_results) -> tuple:
