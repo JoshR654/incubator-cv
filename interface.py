@@ -32,7 +32,6 @@ class DatabaseManager:
         self.conn.commit()
 
     def log_detection(self, condition, detected):
-        # We only log if detected is True, or you can log every status change
         status_text = "Detected" if detected else "Normal"
         self.cursor.execute(
             "INSERT INTO detections (condition_type, status) VALUES (?, ?)",
@@ -44,13 +43,12 @@ class DatabaseManager:
 
 class VideoWorker(QThread):
     image_ready = pyqtSignal(QImage, str)
-    # Signal to pass detection data (task_name, is_detected)
     detection_update = pyqtSignal(str, bool)
 
-    def __init__(self, source=0, task="Torticollis and Seizure", analyzer=None):
+    def __init__(self, source=0, task="torticollis", analyzer=None):
         super().__init__()
         self.source = source
-        self.task = task
+        self.task = task  # Standardized to lowercase slugs
         self.analyzer = analyzer
         self.running = True
 
@@ -62,18 +60,15 @@ class VideoWorker(QThread):
                 time.sleep(0.1)
                 continue
 
-            # Unpack based on the specific analyzer return type
-            if self.task == "Torticollis and Seizure":
-                # Assuming your class returns: frame, (bool, bool)
+            if self.task == "torticollis":
+                # Ensure analyzer returns (frame, (bool, bool))
                 annotated_frame, (tort_detected, seiz_detected) = self.analyzer.analyze_detections(frame)
-                
                 self.emit_processed_frame(annotated_frame)
                 
-                # Emit two separate updates for the DB and GUI
-                self.detection_update.emit("Torticollis", tort_detected)
-                self.detection_update.emit("Seizure", seiz_detected)
+                # Emit lowercase keys matching self.status_labels
+                self.detection_update.emit("torticollis", tort_detected)
+                self.detection_update.emit("seizure", seiz_detected)
             else:
-                # Jaundice and Respiratory return: frame, bool
                 annotated_frame, detected = self.analyzer.analyze_detections(frame)
                 self.emit_processed_frame(annotated_frame)
                 self.detection_update.emit(self.task, detected)
@@ -81,10 +76,15 @@ class VideoWorker(QThread):
         cap.release()
 
     def emit_processed_frame(self, frame):
-        rgb_image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        h, w, ch = rgb_image.shape
-        qt_img = QImage(rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888)
+        qt_img = self.convert_to_qt_logic(frame)
         self.image_ready.emit(qt_img, self.task)
+
+    def convert_to_qt_logic(self, cv_img):
+        # Helper for internal thread use
+        rgb_image = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB)
+        h, w, ch = rgb_image.shape
+        qt_image = QImage(rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888)
+        return qt_image.copy()
 
     def stop(self):
         self.running = False
@@ -98,23 +98,23 @@ class NeonatalApp(QMainWindow):
         self.setWindowTitle("Neonatal Diagnostic Suite & Database")
         self.db = DatabaseManager()
         
-        # Initialize Analyzers (assuming you have imported your Torticollis, Jaundice, Resp classes)
+        # LOWERCASE KEYS for dictionary consistency
         self.analyzers = {
-            "Torticollis and Seizure": TorticollisSeizureAnalyzer('yolo26n-pose.pt'), # Placeholder or actual class
+            "torticollis": TorticollisSeizureAnalyzer('yolo26n-pose.pt'),
             "jaundice": JaundiceAnalyzer(),
             "respiratory": RespiratoryAnalyzer()
         }
 
-        # UI Setup
         main_widget = QWidget()
         self.setCentralWidget(main_widget)
         grid = QGridLayout(main_widget)
 
         self.feed_labels = {}
-        self.status_labels = {} # Labels to show "DETECTED" in red on the UI
+        self.status_labels = {} 
 
+        # Unified task keys
         sections = [
-            ("Torticollis and Seizure", "Torticollis/Seizure", 0, 0),
+            ("torticollis", "Torticollis/Seizure", 0, 0),
             ("jaundice", "Jaundice Detection", 0, 1),
             ("respiratory", "Respiratory Distress", 1, 0)
         ]
@@ -123,39 +123,36 @@ class NeonatalApp(QMainWindow):
             group = QGroupBox(title)
             vbox = QVBoxLayout()
             
-            # 1. Image Feed Label
             lbl_img = QLabel("Loading...")
             lbl_img.setFixedSize(480, 360)
             lbl_img.setStyleSheet("background: black; border: 1px solid #444;")
             lbl_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.feed_labels[key] = lbl_img
             
-            # 2. Main Status Label (Torticollis, Jaundice, or Respiratory)
-            # We use the 'key' as the primary lookup for status_labels
-            self.status_labels[key] = QLabel(f"{title}: Monitoring...")
+            # Use the 'key' (e.g., 'torticollis') to store the label
+            self.status_labels[key] = QLabel(f"Status: Monitoring...")
             self.status_labels[key].setStyleSheet("font-weight: bold; color: #55ff55;")
             
             vbox.addWidget(lbl_img)
             vbox.addWidget(self.status_labels[key])
 
-            # 3. EXTRA: Seizure Status Label (Only for the torticollis section)
-            if key == "Torticollis and Seizure":
+            if key == "torticollis":
+                # Explicitly add the 'seizure' label to the dictionary
                 self.status_labels["seizure"] = QLabel("Seizure Status: Monitoring...")
                 self.status_labels["seizure"].setStyleSheet("font-weight: bold; color: #55ff55;")
                 vbox.addWidget(self.status_labels["seizure"])
             
-            # 4. Upload Button
-            btn = QPushButton(f"Upload Image for {key.capitalize()}")
+            btn = QPushButton(f"Upload Image for {title}")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            # Standardizing key passing
             btn.clicked.connect(lambda chk, k=key: self.upload_for_task(k))
             
             vbox.addWidget(btn)
             group.setLayout(vbox)
             grid.addWidget(group, r, c)
 
-        # Start Threads
         self.threads = {}
-        for i, key in enumerate(["Torticollis and Seizure", "jaundice", "respiratory"]):
+        for i, key in enumerate(["torticollis", "jaundice", "respiratory"]):
             worker = VideoWorker(source=i, task=key, analyzer=self.analyzers[key])
             worker.image_ready.connect(self.update_screen)
             worker.detection_update.connect(self.handle_detection)
@@ -163,79 +160,55 @@ class NeonatalApp(QMainWindow):
             self.threads[key] = worker
 
     def update_screen(self, qt_img, task):
-        if qt_img.isNull():
-            print(f"Error: QImage for {task} is null!")
-            return
-            
-        # Convert QImage to QPixmap
+        if qt_img.isNull(): return
         pixmap = QPixmap.fromImage(qt_img)
-        
-        # Scale it to fit the label while keeping aspect ratio
         scaled_pixmap = pixmap.scaled(
             self.feed_labels[task].size(), 
             Qt.AspectRatioMode.KeepAspectRatio, 
             Qt.TransformationMode.SmoothTransformation
         )
-        
         self.feed_labels[task].setPixmap(scaled_pixmap)
-        # Force the UI to refresh
         self.feed_labels[task].update()
 
     def handle_detection(self, task, detected):
-        """
-        task: string (e.g., 'torticollis', 'seizure', 'jaundice', or 'respiratory')
-        detected: boolean
-        """
-        # 1. Update the UI Label specifically for this task
+        # Now matches 'torticollis', 'seizure', 'jaundice', etc.
         label = self.status_labels.get(task)
         if label:
             if detected:
                 label.setText(f"{task.capitalize()}: DETECTED")
                 label.setStyleSheet("color: #ff5555; font-weight: bold;")
-                
-                # 2. Log ONLY detections to the database to keep it clean
-                # This uses the DatabaseManager class we created earlier
-                self.db.log_detection(task, "Detected")
+                self.db.log_detection(task, True)
             else:
                 label.setText(f"{task.capitalize()}: Normal")
                 label.setStyleSheet("color: #55ff55; font-weight: bold;")
+            label.repaint()
 
     def upload_for_task(self, task):
         path, _ = QFileDialog.getOpenFileName(self, "Open Image", "", "Images (*.jpg *.png)")
         if path:
-            # 1. STOP THE THREAD FIRST
             if task in self.threads:
                 self.threads[task].stop()
-                # Disconnect the signal so the camera doesn't overwrite your upload
-                self.threads[task].image_ready.disconnect() 
+                try: self.threads[task].image_ready.disconnect()
+                except: pass
 
             img = cv2.imread(path)
             if img is not None:
-                # 2. PROCESS
-                if task == "Torticollis and Seizure":
+                if task == "torticollis":
+                    # Handle the (frame, (bool, bool)) return format
                     final_frame, tort = self.analyzers[task].analyze_single_frame(img)
                     self.handle_detection("torticollis", tort)
                 else:
                     final_frame, detected = self.analyzers[task].analyze_single_frame(img)
                     self.handle_detection(task, detected)
 
-                # 3. DISPLAY
                 qt_img = self.convert_to_qt(final_frame)
                 self.update_screen(qt_img, task)
 
     def convert_to_qt(self, cv_img):
-        if cv_img is None:
-            return QImage()
-            
+        if cv_img is None: return QImage()
         rgb_image = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB)
         h, w, ch = rgb_image.shape
-        bytes_per_line = ch * w
-        
-        # Create the QImage
-        qt_image = QImage(rgb_image.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
-        
-        # IMPORTANT: .copy() prevents the image from disappearing when 
-        # the local rgb_image variable goes out of scope
+        qt_image = QImage(rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888)
         return qt_image.copy()
 
     def closeEvent(self, event):
