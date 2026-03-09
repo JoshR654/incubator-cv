@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel,
                              QPushButton, QVBoxLayout, QGridLayout, QFileDialog, QGroupBox)
 from PyQt6.QtCore import QThread, pyqtSignal, Qt
 from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem, QHeaderView, QDialog
 
 # --- DATABASE LAYER ---
 
@@ -38,6 +39,45 @@ class DatabaseManager:
             (condition, status_text)
         )
         self.conn.commit()
+
+class HistoryWindow(QDialog):
+    def __init__(self, db_manager):
+        super().__init__()
+        self.db = db_manager
+        self.setWindowTitle("Detection History Log")
+        self.setMinimumSize(600, 400)
+        
+        layout = QVBoxLayout()
+        
+        # Table Setup
+        self.table = QTableWidget()
+        self.table.setColumnCount(4)
+        self.table.setHorizontalHeaderLabels(["ID", "Timestamp", "Condition", "Status"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers) # Make read-only
+        
+        layout.addWidget(self.table)
+        
+        # Refresh Button
+        self.btn_refresh = QPushButton("Refresh Data")
+        self.btn_refresh.clicked.connect(self.load_data)
+        layout.addWidget(self.btn_refresh)
+        
+        self.setLayout(layout)
+        self.load_data()
+
+    def load_data(self):
+        """Fetches all rows from the database and populates the table."""
+        try:
+            self.db.cursor.execute("SELECT * FROM detections ORDER BY timestamp DESC")
+            rows = self.db.cursor.fetchall()
+            
+            self.table.setRowCount(len(rows))
+            for i, row in enumerate(rows):
+                for j, value in enumerate(row):
+                    self.table.setItem(i, j, QTableWidgetItem(str(value)))
+        except Exception as e:
+            print(f"Error loading history: {e}")
 
 # --- WORKER THREAD ---
 
@@ -157,6 +197,22 @@ class NeonatalApp(QMainWindow):
             group.setLayout(vbox)
             grid.addWidget(group, r, c)
 
+        # Global History Button
+        self.btn_view_history = QPushButton("📋 View Full Detection History")
+        self.btn_view_history.setStyleSheet("""
+            QPushButton {
+                background-color: #6272a4; 
+                color: white; 
+                font-weight: bold; 
+                padding: 10px;
+                border-radius: 5px;
+            }
+            QPushButton:hover { background-color: #50fa7b; color: black; }
+        """)
+        self.btn_view_history.clicked.connect(self.open_history)
+        grid.addWidget(self.btn_view_history, 2, 0, 1, 2) # Spans across bottom
+
+    
         # ... (Keep Thread initialization the same) ...
         self.threads = {}
         for i, key in enumerate(["torticollis", "jaundice", "respiratory"]):
@@ -195,12 +251,13 @@ class NeonatalApp(QMainWindow):
         self.feed_labels[task].update()
 
     def handle_detection(self, task, detected):
-        # Now matches 'torticollis', 'seizure', 'jaundice', etc.
         label = self.status_labels.get(task)
         if label:
             if detected:
                 label.setText(f"{task.capitalize()}: DETECTED")
                 label.setStyleSheet("color: #ff5555; font-weight: bold;")
+                
+                # Log to DB whenever a detection occurs
                 self.db.log_detection(task, True)
             else:
                 label.setText(f"{task.capitalize()}: Normal")
@@ -234,6 +291,11 @@ class NeonatalApp(QMainWindow):
         h, w, ch = rgb_image.shape
         qt_image = QImage(rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888)
         return qt_image.copy()
+    
+    def open_history(self):
+        """Opens the history dialog."""
+        self.history_dialog = HistoryWindow(self.db)
+        self.history_dialog.exec() # .exec() makes it a modal pop-up
 
     def closeEvent(self, event):
         for t in self.threads.values(): t.stop()
