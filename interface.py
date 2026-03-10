@@ -15,6 +15,16 @@ from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem, QHeaderView, QDialog
 import os
 from PyQt6.QtWidgets import QMessageBox
 from PyQt6.QtWidgets import QMessageBox, QProgressDialog
+from PyQt6.QtPrintSupport import QPrinter
+from PyQt6.QtGui import QTextDocument
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, 
+                             QPushButton, QVBoxLayout, QGridLayout, QFileDialog, 
+                             QGroupBox, QTextEdit, QHBoxLayout, QDialog)
+import os
+import time
+from PyQt6.QtPrintSupport import QPrinter
+from PyQt6.QtGui import QImage, QPixmap, QTextDocument
+from PyQt6.QtCore import QThread, pyqtSignal, Qt
 
 # --- DATABASE LAYER ---
 
@@ -22,39 +32,98 @@ class StatsDashboard(QDialog):
     def __init__(self, db_manager):
         super().__init__()
         self.db = db_manager
-        self.setWindowTitle("Clinical Performance Dashboard")
-        self.setMinimumSize(400, 300)
-        
-        layout = QVBoxLayout()
-        self.stats_label = QLabel("Loading Statistics...")
-        self.stats_label.setStyleSheet("font-size: 16px; padding: 10px; background: #282a36; color: #f8f8f2; border-radius: 5px;")
-        
-        layout.addWidget(QLabel("<b>AI Accuracy Summary</b>"))
-        layout.addWidget(self.stats_label)
-        
-        btn_close = QPushButton("Close")
-        btn_close.clicked.connect(self.close)
-        layout.addWidget(btn_close)
-        
-        self.setLayout(layout)
-        self.calculate_stats()
+        self.setWindowTitle("AI Accuracy Dashboard")
+        self.setMinimumSize(500, 500)
+        layout = QVBoxLayout(self)
 
-    def calculate_stats(self):
-        # We query the DB for "Detected" (Confirmed) vs. your general history
-        # Note: To track "False Positives" accurately, you'd log them specifically 
-        # before deleting. For now, we'll show current valid logs.
-        self.db.cursor.execute("SELECT condition_type, COUNT(*) FROM detections GROUP BY condition_type")
+        self.stats_box = QTextEdit()
+        self.stats_box.setReadOnly(True)
+        self.stats_box.setStyleSheet("""
+            background-color: #1e1e2e; 
+            color: #cdd6f4; 
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+        """)
+        
+        layout.addWidget(QLabel("<b>Clinical Validation Metrics & Confusion Matrix</b>"))
+        layout.addWidget(self.stats_box)
+        
+        # Action Buttons
+        btn_layout = QVBoxLayout()
+        self.btn_print = QPushButton("📄 Export to PDF")
+        self.btn_print.setStyleSheet("background-color: #8be9fd; color: black; font-weight: bold;")
+        self.btn_print.clicked.connect(self.export_to_pdf)
+        
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        
+        btn_layout.addWidget(self.btn_print)
+        btn_layout.addWidget(self.btn_close)
+        layout.addLayout(btn_layout)
+        
+        # Add this to your StatsDashboard layout
+        self.btn_refresh = QPushButton("🔄 Refresh Data")
+        self.btn_refresh.clicked.connect(self.update_metrics)
+        layout.addWidget(self.btn_refresh)
+
+        self.update_metrics()
+
+    def update_metrics(self):
+        # Query all results
+        self.db.cursor.execute("SELECT condition_type, status FROM detections")
         rows = self.db.cursor.fetchall()
-        
-        if not rows:
-            self.stats_label.setText("No data recorded yet.")
-            return
 
-        text = "Current Confirmed Detections:\n\n"
-        for condition, count in rows:
-            text += f"• {condition.capitalize()}: {count}\n"
+        stats = {}
+        for condition, status in rows:
+            cond = condition.lower()
+            if cond not in stats:
+                stats[cond] = {"TP": 0, "FP": 0}
+            
+            # Use "in" to catch "Detected", "Torticollis Detected", etc.
+            if "Detected" in status:
+                stats[cond]["TP"] += 1
+            elif "False Positive" in status:
+                stats[cond]["FP"] += 1
+
+        # Build the display string
+        report = f"{'CONDITION':<15} | {'CONFIRMED':<10} | {'REJECTED':<10} | {'PRECISION'}\n"
+        report += "=" * 60 + "\n"
+
+        for cond, data in stats.items():
+            tp = data["TP"]
+            fp = data["FP"]
+            precision = (tp / (tp + fp) * 100) if (tp + fp) > 0 else 0
+            report += f"{cond.upper():<15} | {tp:<10} | {fp:<10} | {precision:.1f}%\n"
+
+        self.stats_box.setText(report)
+
+    def export_to_pdf(self):
+        """Generates a PDF report of the current statistics."""
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export PDF", "AI_Performance_Report.pdf", "PDF Files (*.pdf)")
         
-        self.stats_label.setText(text)
+        if file_path:
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+            printer.setOutputFileName(file_path)
+
+            # Create a document for printing
+            doc = QTextDocument()
+            # Wrap the text in HTML for better PDF formatting
+            html_content = f"""
+            <h1>Neonatal AI Performance Report</h1>
+            <p><b>Date:</b> {time.ctime()}</p>
+            <hr>
+            <pre style="font-family: monospace;">
+            {self.stats_box.toPlainText()}
+            </pre>
+            <br>
+            <p><i>Disclaimer: This report is a decision-support summary. 
+            All AI detections require clinical verification.</i></p>
+            """
+            doc.setHtml(html_content)
+            doc.print(printer)
+            
+            QMessageBox.information(self, "Export Successful", f"Report saved to:\n{file_path}")
 
 class ReviewGallery(QDialog):
     def __init__(self, title, image_list, db_manager):
@@ -208,6 +277,14 @@ class DatabaseManager:
         """, (condition,))
         self.conn.commit()
 
+    def log_false_positive(self, condition):
+        """Logs that an AI detection was manually rejected by a human."""
+        self.cursor.execute(
+            "INSERT INTO detections (condition_type, status) VALUES (?, ?)",
+            (condition, "False Positive")
+        )
+        self.conn.commit()
+
 class HistoryWindow(QDialog):
     def __init__(self, db_manager):
         super().__init__()
@@ -319,83 +396,71 @@ class NeonatalApp(QMainWindow):
         self.feed_labels = {}
         self.status_labels = {} 
 
+       # Updated to match the keys your analyzers/update_screen expect
         sections = [
             ("torticollis", "Torticollis/Seizure", 0, 0),
             ("jaundice", "Jaundice Detection", 0, 1),
             ("respiratory", "Respiratory Distress", 1, 0)
         ]
-        
+
         for key, title, r, c in sections:
             group = QGroupBox(title)
+            group.setStyleSheet("font-weight: bold; color: #8be9fd; border: 1px solid #44475a; margin-top: 10px;")
             vbox = QVBoxLayout()
-            
-            # 1. Image Feed
-            lbl_img = QLabel("Loading...")
-            lbl_img.setFixedSize(480, 360)
-            lbl_img.setStyleSheet("background: black; border: 1px solid #444;")
-            lbl_img.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.feed_labels[key] = lbl_img
-            vbox.addWidget(lbl_img)
-            
-            # 2. Status Labels
-            self.status_labels[key] = QLabel(f"Status: Monitoring...")
-            self.status_labels[key].setStyleSheet("font-weight: bold; color: #55ff55;")
-            vbox.addWidget(self.status_labels[key])
 
-            if key == "torticollis":
-                self.status_labels["seizure"] = QLabel("Seizure Status: Monitoring...")
-                self.status_labels["seizure"].setStyleSheet("font-weight: bold; color: #55ff55;")
-                vbox.addWidget(self.status_labels["seizure"])
+            # 1. ADD THE VIDEO FEED LABEL (Fixes the KeyError)
+            # This is where the camera feed or uploaded images are displayed
+            feed = QLabel("No Video Feed")
+            feed.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            feed.setFixedSize(320, 240) # Adjust size as needed
+            feed.setStyleSheet("background-color: black; border: 1px solid #282a36;")
             
-            self.btn_stats = QPushButton("📊 Performance Stats")
-            self.btn_stats.clicked.connect(self.open_stats)
-            grid.addWidget(self.btn_stats, 2, 1) # Next to History button
-         # Updated Action Buttons (Horizontal Layout)
-            btn_layout = QVBoxLayout()
-            
+            self.feed_labels[key] = feed # <--- Maps the feed to the dictionary
+            vbox.addWidget(feed)
+
+            # 2. Status Label
+            label = QLabel("Status: Normal")
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
+            self.status_labels[key] = label # <--- Maps the status
+            vbox.addWidget(label)
+
+            # 3. Action Buttons
+            btn_layout = QHBoxLayout()
+
             btn_upload = QPushButton("Upload")
             btn_upload.clicked.connect(lambda chk, k=key: self.upload_for_task(k))
-            
+
             btn_batch = QPushButton("Batch")
             btn_batch.setStyleSheet("background-color: #bd93f9; color: black;")
             btn_batch.clicked.connect(lambda chk, k=key: self.batch_process_folder(k))
-            
-            btn_reset = QPushButton("Reset")
-            btn_reset.clicked.connect(lambda chk, k=key: self.reset_analyzer_logic(k))
-            
-            btn_layout.addWidget(btn_upload)
-            btn_layout.addWidget(btn_batch) # Added Batch button
-            btn_layout.addWidget(btn_reset)
-            
-            vbox.addLayout(btn_layout)
-            
-            # NEW: Reset Button
+
             btn_reset = QPushButton("Reset Counter")
-            btn_reset.setStyleSheet("background-color: #44475a; color: white;")
             btn_reset.clicked.connect(lambda chk, k=key: self.reset_analyzer_logic(k))
-            
+
             btn_layout.addWidget(btn_upload)
+            btn_layout.addWidget(btn_batch)
             btn_layout.addWidget(btn_reset)
-            
+
             vbox.addLayout(btn_layout)
             group.setLayout(vbox)
             grid.addWidget(group, r, c)
 
-        # Global History Button
-        self.btn_view_history = QPushButton("📋 View Full Detection History")
-        self.btn_view_history.setStyleSheet("""
-            QPushButton {
-                background-color: #6272a4; 
-                color: white; 
-                font-weight: bold; 
-                padding: 10px;
-                border-radius: 5px;
-            }
-            QPushButton:hover { background-color: #50fa7b; color: black; }
-        """)
-        self.btn_view_history.clicked.connect(self.open_history)
-        grid.addWidget(self.btn_view_history, 2, 0, 1, 2) # Spans across bottom
+        # --- Global Buttons ---
+        bottom_nav = QHBoxLayout()
+        self.btn_view_history = QPushButton("📋 View Full Detection Log")
+        self.btn_stats = QPushButton("📊 Performance Stats")
+        
+        for btn in [self.btn_view_history, self.btn_stats]:
+            btn.setMinimumHeight(45)
+            btn.setStyleSheet("font-weight: bold; font-size: 13px;")
 
+        self.btn_view_history.clicked.connect(self.open_history)
+        self.btn_stats.clicked.connect(self.open_stats)
+
+        bottom_nav.addWidget(self.btn_view_history)
+        bottom_nav.addWidget(self.btn_stats)
+        grid.addLayout(bottom_nav, 2, 0, 1, 2)
     
         # ... (Keep Thread initialization the same) ...
         self.threads = {}
@@ -427,47 +492,66 @@ class NeonatalApp(QMainWindow):
             self.status_labels["seizure"].setText("Seizure: Normal")
             self.status_labels["seizure"].setStyleSheet("color: #55ff55; font-weight: bold;")
 
-    def update_screen(self, qt_img, task):
-        if qt_img.isNull(): return
-        pixmap = QPixmap.fromImage(qt_img)
-        scaled_pixmap = pixmap.scaled(
-            self.feed_labels[task].size(), 
-            Qt.AspectRatioMode.KeepAspectRatio, 
-            Qt.TransformationMode.SmoothTransformation
-        )
-        self.feed_labels[task].setPixmap(scaled_pixmap)
-        self.feed_labels[task].update()
-
-    def handle_detection(self, task, detected):
-        label = self.status_labels.get(task)
-        if label:
-            if detected:
-                label.setText(f"{task.capitalize()}: DETECTED")
-                label.setStyleSheet("color: #ff5555; font-weight: bold;")
-                
-                # Log to DB whenever a detection occurs
-                self.db.log_detection(task, True)
-            else:
-                label.setText(f"{task.capitalize()}: Normal")
-                label.setStyleSheet("color: #55ff55; font-weight: bold;")
-            label.repaint()
-
-    def batch_process_folder(self, task):
-        folder_path = QFileDialog.getExistingDirectory(self, f"Select Folder for {task} Batch")
-        if not folder_path: return
-
-        supported_ext = ('.jpg', '.jpeg', '.png', '.bmp')
-        files = [f for f in os.listdir(folder_path) if f.lower().endswith(supported_ext)]
-        
-        if not files:
-            QMessageBox.warning(self, "No Images", "No supported image files found.")
+    def update_screen(self, task, frame):   
+        """Displays the camera frame in the correct UI box."""
+        if task not in self.feed_labels:
+            print(f"Warning: No feed label found for {task}")
             return
 
-        total_files = len(files)
-        flagged_items = [] # Stores (path, reason)
+        # Convert OpenCV BGR frame to RGB for PyQt
+        rgb_image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        h, w, ch = rgb_image.shape
+        bytes_per_line = ch * w
+        convert_to_Qt_format = QImage(rgb_image.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
+        
+        # Scale the image to fit the black box in your UI
+        p = convert_to_Qt_format.scaled(320, 240, Qt.AspectRatioMode.KeepAspectRatio)
+        self.feed_labels[task].setPixmap(QPixmap.fromImage(p))
 
-        progress = QProgressDialog(f"Processing {total_files} images...", "Cancel", 0, total_files, self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
+    def handle_detection(self, task, result):
+        """Updates the UI labels based on detection results."""
+        label = self.status_labels.get(task)
+        if not label:
+            return
+
+        if task == "torticollis":
+            # Unpack the two boolean values from the analyzer
+            is_tilt, is_seizure = result 
+            
+            if is_seizure:
+                label.setText("Seizure: DETECTED")
+                label.setStyleSheet("font-size: 14px; color: #ff5555; font-weight: bold; padding: 5px;")
+                self.db.log_detection("seizure", True)
+            elif is_tilt:
+                label.setText("Torticollis: DETECTED")
+                label.setStyleSheet("font-size: 14px; color: #ffb86c; font-weight: bold; padding: 5px;")
+                self.db.log_detection("torticollis", True)
+            else:
+                label.setText("Status: Normal")
+                label.setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
+        
+        else:
+            # Standard logic for Jaundice and Respiratory
+            if result:
+                label.setText(f"{task.capitalize()}: DETECTED")
+                label.setStyleSheet("font-size: 14px; color: #ff5555; font-weight: bold; padding: 5px;")
+                self.db.log_detection(task, True)
+            else:
+                label.setText("Status: Normal")
+                label.setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
+
+    def batch_process_folder(self, task):
+        folder_path = QFileDialog.getExistingDirectory(self, "Select Folder")
+        if not folder_path: return
+
+        # Setup temp folder for drawing annotations
+        temp_dir = os.path.join(folder_path, "ai_results_temp")
+        os.makedirs(temp_dir, exist_ok=True)
+
+        files = [f for f in os.listdir(folder_path) if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
+        flagged_items = []
+
+        progress = QProgressDialog(f"Analyzing {len(files)} images...", "Cancel", 0, len(files), self)
         progress.show()
 
         for i, filename in enumerate(files):
@@ -477,36 +561,29 @@ class NeonatalApp(QMainWindow):
             img = cv2.imread(file_path)
             
             if img is not None:
+                # Get the DRAWN ON frame and the logic results
                 if task == "torticollis":
-                    _, tort = self.analyzers[task].analyze_single_frame(img)
-                    if tort:
-                        reason = f"{'Tilt ' if tort else ''}"
-                        flagged_items.append((file_path, reason))
-                        self.db.log_detection(task, True) # Log initially
+                    annotated_frame, tort = self.analyzers[task].analyze_single_frame(img)
+                    is_positive = tort
+                    reason = f"{'Tilt ' if tort else ''}"
                 else:
-                    _, detected = self.analyzers[task].analyze_single_frame(img)
-                    if detected:
-                        flagged_items.append((file_path, "Detected"))
-                        self.db.log_detection(task, True)
+                    annotated_frame, is_positive = self.analyzers[task].analyze_single_frame(img)
+                    reason = "Detected"
+
+                if is_positive:
+                    # Save the annotated frame to disk for the Gallery to see
+                    out_path = os.path.join(temp_dir, f"AI_{filename}")
+                    cv2.imwrite(out_path, annotated_frame)
+                    
+                    flagged_items.append((out_path, reason))
+                    self.db.log_detection(task, True)
 
             progress.setValue(i + 1)
             QApplication.processEvents()
 
-        if not progress.wasCanceled():
-            if flagged_items:
-                msg = QMessageBox(self)
-                msg.setWindowTitle("Batch Complete")
-                msg.setText(f"AI flagged {len(flagged_items)} images.\nWould you like to review them now?")
-                btn_review = msg.addButton("Review & Audit", QMessageBox.ButtonRole.ActionRole)
-                btn_skip = msg.addButton("Skip Review", QMessageBox.ButtonRole.RejectRole)
-                msg.exec()
-
-                if msg.clickedButton() == btn_review:
-                    # Open the gallery with the "Clean Database" logic built-in
-                    self.gallery = ReviewGallery(task, flagged_items, self.db)
-                    self.gallery.show()
-            else:
-                QMessageBox.information(self, "Batch Complete", "No detections found in this folder.")
+        if flagged_items and not progress.wasCanceled():
+            self.gallery = ReviewGallery(task, flagged_items, self.db)
+            self.gallery.show()
 
     def save_batch_report(self, task, results):
         """Helper to save the list of detections to a text file."""
