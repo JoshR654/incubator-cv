@@ -1,0 +1,9 @@
+CONFIRMED CLINICAL REPORT: TORTICOLLIS
+Review Date: Tue Mar 10 20:03:00 2026
+Total Confirmed Cases: 5
+----------------------------------------
+FILE: AI_download.jpeg | STATUS: Tilt 
+FILE: AI_images.jpeg | STATUS: Tilt 
+FILE: AI_download (2).jpeg | STATUS: Tilt 
+FILE: AI_Screen_Shot_2013-04-26_at_10.39.55_AM.png | STATUS: Tilt 
+FILE: AI_Screenshot 2026-02-19 at 2.57.52 PM.png | STATUS: Tilt 

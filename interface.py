@@ -492,32 +492,41 @@ class NeonatalApp(QMainWindow):
             self.status_labels["seizure"].setText("Seizure: Normal")
             self.status_labels["seizure"].setStyleSheet("color: #55ff55; font-weight: bold;")
 
-    def update_screen(self, task, frame):   
+    def update_screen(self, task, q_img):   
         """Displays the camera frame in the correct UI box."""
+        # FIX: If the arguments arrived in the wrong order, swap them
+        if isinstance(task, QImage):
+            task, q_img = q_img, task
+
+        # Now 'task' is guaranteed to be the string (e.g., 'torticollis')
         if task not in self.feed_labels:
-            print(f"Warning: No feed label found for {task}")
+            print(f"Warning: No feed label found for task: {task}")
             return
 
-        # Convert OpenCV BGR frame to RGB for PyQt
-        rgb_image = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        h, w, ch = rgb_image.shape
-        bytes_per_line = ch * w
-        convert_to_Qt_format = QImage(rgb_image.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
-        
-        # Scale the image to fit the black box in your UI
-        p = convert_to_Qt_format.scaled(320, 240, Qt.AspectRatioMode.KeepAspectRatio)
-        self.feed_labels[task].setPixmap(QPixmap.fromImage(p))
+        # Display the image
+        pixmap = QPixmap.fromImage(q_img)
+        scaled_pixmap = pixmap.scaled(
+            self.feed_labels[task].size(), 
+            Qt.AspectRatioMode.KeepAspectRatio, 
+            Qt.TransformationMode.SmoothTransformation
+        )
+        self.feed_labels[task].setPixmap(scaled_pixmap)
 
     def handle_detection(self, task, result):
-        """Updates the UI labels based on detection results."""
+        """Updates the UI labels based on detection results.
+           Handles both single boolean (Uploads) and tuples (Live Video)."""
         label = self.status_labels.get(task)
         if not label:
             return
 
         if task == "torticollis":
-            # Unpack the two boolean values from the analyzer
-            is_tilt, is_seizure = result 
-            
+            # Determine if we have (tilt, seizure) or just (tilt)
+            if isinstance(result, (list, tuple)):
+                is_tilt, is_seizure = result
+            else:
+                is_tilt = result
+                is_seizure = False # Default for single frame if analyzer doesn't support it
+
             if is_seizure:
                 label.setText("Seizure: DETECTED")
                 label.setStyleSheet("font-size: 14px; color: #ff5555; font-weight: bold; padding: 5px;")
@@ -539,6 +548,25 @@ class NeonatalApp(QMainWindow):
             else:
                 label.setText("Status: Normal")
                 label.setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
+
+    def upload_for_task(self, task):
+        path, _ = QFileDialog.getOpenFileName(self, "Open Image", "", "Images (*.jpg *.png)")
+        if path:
+            # Stop the camera thread for this section to prevent resource conflict
+            if task in self.threads:
+                self.threads[task].stop()
+
+            img = cv2.imread(path)
+            if img is not None:
+                # Get analysis from the specific analyzer
+                final_frame, result = self.analyzers[task].analyze_single_frame(img)
+                
+                # Update the status label (the logic now handles single/double results)
+                self.handle_detection(task, result)
+
+                # Convert and update the image display
+                qt_img = self.convert_to_qt(final_frame)
+                self.update_screen(task, qt_img)
 
     def batch_process_folder(self, task):
         folder_path = QFileDialog.getExistingDirectory(self, "Select Folder")
@@ -596,27 +624,6 @@ class NeonatalApp(QMainWindow):
                 for line in results:
                     f.write(line + "\n")
             QMessageBox.information(self, "Saved", "Report saved successfully.")
-
-    def upload_for_task(self, task):
-        path, _ = QFileDialog.getOpenFileName(self, "Open Image", "", "Images (*.jpg *.png)")
-        if path:
-            if task in self.threads:
-                self.threads[task].stop()
-                try: self.threads[task].image_ready.disconnect()
-                except: pass
-
-            img = cv2.imread(path)
-            if img is not None:
-                if task == "torticollis":
-                    # Handle the (frame, (bool, bool)) return format
-                    final_frame, tort = self.analyzers[task].analyze_single_frame(img)
-                    self.handle_detection("torticollis", tort)
-                else:
-                    final_frame, detected = self.analyzers[task].analyze_single_frame(img)
-                    self.handle_detection(task, detected)
-
-                qt_img = self.convert_to_qt(final_frame)
-                self.update_screen(qt_img, task)
 
     def convert_to_qt(self, cv_img):
         if cv_img is None: return QImage()
