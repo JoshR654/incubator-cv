@@ -9,7 +9,7 @@ class JaundiceAnalyzer:
         # Thresholds (Heuristic only - NOT CLINICAL)
         # In Lab color, 'b' represents the yellow-blue axis. 
         # Positive values are yellow.
-        self.YELLOW_THRESHOLD = 25 
+        self.YELLOW_THRESHOLD = -15 
         self.start = time.time()
         self.detection_counter = 0
         self.detected = False
@@ -55,11 +55,11 @@ class JaundiceAnalyzer:
         # 2. Create a skin mask (Simple heuristic)
         # We only want to analyze skin, not the incubator or blankets
         # Skin usually has specific ranges in 'a' and 'b'
-        eye_mask = self.get_eye_sclera_mask(lab_frame)
-
+        skin_mask = cv2.inRange(lab_frame, np.array([0, 133, 77]), np.array([255, 173, 127]))
+        
         # 3. Calculate mean 'b' (yellow) value within the skin area
-        yellow_pixels = cv2.bitwise_and(b, b, mask=eye_mask)
-        mean_yellow = cv2.mean(b, mask=eye_mask)[0]
+        yellow_pixels = cv2.bitwise_and(b, b, mask=skin_mask)
+        mean_yellow = cv2.mean(b, mask=skin_mask)[0]
         
         # 4. Normalize (Lab 'b' is usually offset by 128 in OpenCV)
         # Shift so that 0 is neutral

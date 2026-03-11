@@ -126,38 +126,33 @@ class StatsDashboard(QDialog):
             QMessageBox.information(self, "Export Successful", f"Report saved to:\n{file_path}")
 
 class ReviewGallery(QDialog):
-    def __init__(self, title, image_list, db_manager):
+    def __init__(self, title, image_list, db_manager, total_count=0): # Added total_count
         super().__init__()
         self.db = db_manager
         self.task = title
+        self.total_count = total_count # Store the total processed images
         self.setWindowTitle(f"Audit Detections: {title}")
         self.setMinimumSize(800, 650)
-        self.images = image_list # List of (filepath, status_text)
+        self.images = image_list 
         self.index = 0
 
         layout = QVBoxLayout()
         
-        # Header
         self.info_label = QLabel("")
         self.info_label.setStyleSheet("font-weight: bold; color: #ffb86c; font-size: 14px;")
         layout.addWidget(self.info_label)
 
-        # Image Display
         self.img_label = QLabel()
         self.img_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.img_label.setStyleSheet("background-color: #282a36; border: 2px solid #44475a;")
         self.img_label.setFixedSize(760, 500)
         layout.addWidget(self.img_label)
         
-        # Controls
         nav_layout = QVBoxLayout()
         self.btn_prev = QPushButton("◀ Previous")
         self.btn_next = QPushButton("Next ▶")
-        
-        # Audit Buttons
         self.btn_false_positive = QPushButton("❌ False Positive (Remove)")
         self.btn_false_positive.setStyleSheet("background-color: #ff5555; color: white; font-weight: bold;")
-        
         self.btn_export = QPushButton("💾 Save Confirmed Report")
         self.btn_export.setStyleSheet("background-color: #50fa7b; color: black; font-weight: bold;")
 
@@ -179,9 +174,6 @@ class ReviewGallery(QDialog):
         if not self.images:
             self.img_label.setText("No images remaining in review.")
             self.info_label.setText("Review Complete")
-            self.btn_next.setEnabled(False)
-            self.btn_prev.setEnabled(False)
-            self.btn_false_positive.setEnabled(False)
             return
 
         path, status = self.images[self.index]
@@ -195,30 +187,15 @@ class ReviewGallery(QDialog):
         self.btn_next.setEnabled(self.index < len(self.images) - 1)
 
     def mark_false_positive(self):
-        """Removes the current image from the list and the database."""
         if self.images:
-            # 1. Identify what we are removing
-            path, status = self.images[self.index]
-            
-            # 2. Remove from Database
-            # We use self.task (e.g., 'torticollis') to find the log entry
             self.db.remove_last_detection(self.task)
-            print(f"CLEANUP: Removed {self.task} log for {os.path.basename(path)}")
-
-            # 3. Remove from the Gallery UI list
             self.images.pop(self.index)
-            
-            # Adjust index if we were at the end of the list
             if self.index >= len(self.images) and self.index > 0:
                 self.index -= 1
-                
             self.display_current()
-            
-            # 4. Feedback
-            QMessageBox.information(self, "Database Updated", "False positive removed from logs.")
 
     def export_final_report(self):
-        """Saves only the remaining (confirmed) images to a text file."""
+        """Saves the confirmed images and the detection ratio."""
         if not self.images:
             QMessageBox.warning(self, "Empty", "No confirmed detections to export.")
             return
@@ -228,11 +205,21 @@ class ReviewGallery(QDialog):
             with open(save_path, 'w') as f:
                 f.write(f"CONFIRMED CLINICAL REPORT: {self.task.upper()}\n")
                 f.write(f"Review Date: {time.ctime()}\n")
-                f.write(f"Total Confirmed Cases: {len(self.images)}\n")
+                f.write("-" * 40 + "\n")
+                
+                # --- THIS IS THE PART YOU REQUESTED ---
+                f.write(f"Total Images Processed in Batch: {self.total_count}\n")
+                f.write(f"Confirmed Flagged Cases:        {len(self.images)}\n")
+                
+                if self.total_count > 0:
+                    percentage = (len(self.images) / self.total_count) * 100
+                    f.write(f"Detection Percentage:           {percentage:.2f}%\n")
+                # --------------------------------------
+                
                 f.write("-" * 40 + "\n")
                 for path, status in self.images:
                     f.write(f"FILE: {os.path.basename(path)} | STATUS: {status}\n")
-            QMessageBox.information(self, "Success", "Confirmed report has been saved.")
+            QMessageBox.information(self, "Success", "Confirmed report with stats has been saved.")
 
     def next_img(self):
         if self.index < len(self.images) - 1:
@@ -572,14 +559,14 @@ class NeonatalApp(QMainWindow):
         folder_path = QFileDialog.getExistingDirectory(self, "Select Folder")
         if not folder_path: return
 
-        # Setup temp folder for drawing annotations
         temp_dir = os.path.join(folder_path, "ai_results_temp")
         os.makedirs(temp_dir, exist_ok=True)
 
         files = [f for f in os.listdir(folder_path) if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
+        total_count = len(files) # Calculate the total here
         flagged_items = []
 
-        progress = QProgressDialog(f"Analyzing {len(files)} images...", "Cancel", 0, len(files), self)
+        progress = QProgressDialog(f"Analyzing {total_count} images...", "Cancel", 0, total_count, self)
         progress.show()
 
         for i, filename in enumerate(files):
@@ -589,28 +576,26 @@ class NeonatalApp(QMainWindow):
             img = cv2.imread(file_path)
             
             if img is not None:
-                # Get the DRAWN ON frame and the logic results
                 if task == "torticollis":
                     annotated_frame, tort = self.analyzers[task].analyze_single_frame(img)
                     is_positive = tort
-                    reason = f"{'Tilt ' if tort else ''}"
+                    reason = "Tilt Detected" if tort else ""
                 else:
                     annotated_frame, is_positive = self.analyzers[task].analyze_single_frame(img)
                     reason = "Detected"
 
                 if is_positive:
-                    # Save the annotated frame to disk for the Gallery to see
                     out_path = os.path.join(temp_dir, f"AI_{filename}")
                     cv2.imwrite(out_path, annotated_frame)
-                    
                     flagged_items.append((out_path, reason))
                     self.db.log_detection(task, True)
 
             progress.setValue(i + 1)
             QApplication.processEvents()
 
+        # Update this part to pass total_count
         if flagged_items and not progress.wasCanceled():
-            self.gallery = ReviewGallery(task, flagged_items, self.db)
+            self.gallery = ReviewGallery(task, flagged_items, self.db, total_count)
             self.gallery.show()
 
     def save_batch_report(self, task, results):
