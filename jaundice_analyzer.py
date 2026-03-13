@@ -36,7 +36,6 @@ class JaundiceAnalyzer:
         # If the last reading was over a minute ago, read again
         results = self.process_frame(frame)
         annotated_frame = results[0]
-        # If the reading comes back positive, add to the detection counter
         if results[1][0] > self.YELLOW_THRESHOLD:
             detected = True
 
@@ -47,25 +46,25 @@ class JaundiceAnalyzer:
         """
         Analyzes the yellow pigment levels in the skin.
         """
-        # 1. Convert to LAB color space
+        # Convert to LAB color space
         # L = Lightness, a = Green/Red, b = Blue/Yellow
         lab_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
         l, a, b = cv2.split(lab_frame)
 
-        # 2. Create a skin mask (Simple heuristic)
-        # We only want to analyze skin, not the incubator or blankets
+        # Create a skin mask (Simple heuristic)
+        # Only analyze skin, not the incubator or blankets
         # Skin usually has specific ranges in 'a' and 'b'
         skin_mask = cv2.inRange(lab_frame, np.array([0, 133, 77]), np.array([255, 173, 127]))
         
-        # 3. Calculate mean 'b' (yellow) value within the skin area
+        # Calculate mean 'b' (yellow) value within the skin area
         yellow_pixels = cv2.bitwise_and(b, b, mask=skin_mask)
         mean_yellow = cv2.mean(b, mask=skin_mask)[0]
         
-        # 4. Normalize (Lab 'b' is usually offset by 128 in OpenCV)
+        # Normalize (Lab 'b' is usually offset by 128 in OpenCV)
         # Shift so that 0 is neutral
         jaundice_score = mean_yellow - 128
         
-        # 5. Determine Status
+        # Determine Status
         status = "Normal"
         color = (0, 255, 0)
         if jaundice_score > self.YELLOW_THRESHOLD:

@@ -40,7 +40,7 @@ class TorticollisSeizureAnalyzer:
         if seizure_elapsed > self.S_BETWEEEN_READINGS_SEIZURE or torticollis_elapsed > self.S_BETWEEEN_READINGS_TORTICOLLIS:
             model_results = self.model(annotated_frame, verbose=False)
 
-        # If the last reading was over a minute ago, read again
+        # If the last reading over time threshold, read again
         if torticollis_elapsed > self.S_BETWEEEN_READINGS_TORTICOLLIS:
             results = self.process_torticollis(annotated_frame, model_results)
             annotated_frame = results[0]
@@ -61,8 +61,7 @@ class TorticollisSeizureAnalyzer:
         annotated_frame = frame.copy()
         model_results = self.model(annotated_frame, verbose=False)
 
-        # Reading torticollis
-        # If the last reading was over a minute ago, read again
+        # Reading torticollis only
         results_tort = self.process_torticollis(annotated_frame, model_results)
         annotated_frame = results_tort[0]
 
@@ -80,14 +79,12 @@ class TorticollisSeizureAnalyzer:
         return self.seizure_detection_counter > 30
     
     def process_seizure(self, frame, model_results) -> tuple:
-        # 1. Calculate time difference correctly (Current - Last)
         current_time = time.time()
         elapsed = current_time - self.last_seizure_reading
         
         annotated_frame = frame.copy()
         detected = False
         
-        # Ensure elapsed is not zero to avoid DivisionByZero errors
         if elapsed <= 0:
             elapsed = 0.001 
 
@@ -99,28 +96,27 @@ class TorticollisSeizureAnalyzer:
             # Get keypoints and move to cpu
             coords = r.keypoints.data[0].cpu().numpy()
 
-            # --- THE FIX: Handle the first frame or missing data ---
             if self.prev_keypoints is None:
                 self.prev_keypoints = coords
                 self.last_seizure_reading = current_time
                 return annotated_frame, False 
 
-            # Ensure coords has enough keypoints for the indices we want
+            # Ensure coords has enough keypoints for the indices
             if coords.shape[0] < 17: 
                 continue
 
-            # 2. Focus on limb keypoints (Wrists: 9, 10; Ankles: 15, 16)
+            # Focus on limb keypoints (Wrists: 9, 10; Ankles: 15, 16)
             limb_indices = [9, 10, 15, 16]
             try:
                 current_limbs = coords[limb_indices, :2]
                 prev_limbs = self.prev_keypoints[limb_indices, :2]
 
-                # 3. Calculate Euclidean Distance and Velocity
+                # Calculate Euclidean Distance and Velocity
                 distances = np.linalg.norm(current_limbs - prev_limbs, axis=1)
                 movement_index = np.mean(distances)
                 average_velocity = movement_index / elapsed
 
-                # 4. Check against Threshold
+                # Check against Threshold
                 if average_velocity > self.SEIZURE_MOVEMENT_THRESHOLD:
                     detected = True
                     cv2.putText(annotated_frame, "HIGH MOVEMENT ALERT", (50, 100), 
@@ -129,7 +125,7 @@ class TorticollisSeizureAnalyzer:
                 print(f"Error calculating movement: {e}")
                 continue
                 
-        # 5. Update state for the next frame
+        # Update state for the next frame
         self.prev_keypoints = coords
         self.last_seizure_reading = current_time
 
@@ -193,7 +189,7 @@ class TorticollisSeizureAnalyzer:
         # Draw lines
         cv2.line(annotated_frame, tuple(rightPair[0].astype(int)), tuple(rightPair[1].astype(int)), color, 2)
         cv2.line(annotated_frame, tuple(leftPair[0].astype(int)), tuple(leftPair[1].astype(int)), color, 2)
-        # cv2.putText(annotated_frame, f"Delta {abs(distR-distL)}", (100,100), cv2.FONT_HERSHEY_COMPLEX, 1.2, (0,0,255), 3)
+        cv2.putText(annotated_frame, f"Delta {abs(distR-distL)}", (100,100), cv2.FONT_HERSHEY_COMPLEX, 1.2, (0,0,255), 3)
         
         return detected
 

@@ -15,7 +15,7 @@ class RespiratoryAnalyzer:
         # State variables
         self.last_frame_gray = None
         self.sternum_x_filtered = None
-        self.motion_history = deque(maxlen=900)  # ~30 seconds at 30fps
+        self.motion_history = deque(maxlen=900)  #
 
         # Detection tracking variables
         self.detection_counter = 0
@@ -42,7 +42,6 @@ class RespiratoryAnalyzer:
 
         results = self.process_frame(frame)
         annotated_frame = results[0]
-        # If the reading comes back positive, add to the detection counter
         status = results[1][0]
         detected = False
         if not status == "ok" or not status == "unknown" or not status == "No data" or not status == "collecting" or not status == "..." or not status == "Stable rhythm":
@@ -61,11 +60,11 @@ class RespiratoryAnalyzer:
         frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         now = time.time()
 
-        # 1. Compute ROI
+        # Compute ROI
         x1, y1, x2, y2 = self.compute_chest_roi(frame_gray)
         chest_roi = frame_gray[y1:y2, x1:x2]
 
-        # 2. Estimate Sternum Position via Motion Centroid
+        # Estimate Sternum Position via Motion Centroid
         sternum_x = (x1 + x2) // 2
         sternum_y = (y1 + y2) // 2
 

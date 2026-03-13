@@ -4,29 +4,62 @@ from respiratory_analyzer import RespiratoryAnalyzer
 import sys
 import cv2
 import numpy as np
+import os
 import time
 import sqlite3
 from collections import deque
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, 
-                             QPushButton, QVBoxLayout, QGridLayout, QFileDialog, QGroupBox)
-from PyQt6.QtCore import QThread, pyqtSignal, Qt
-from PyQt6.QtGui import QImage, QPixmap
-from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem, QHeaderView, QDialog
-import os
-from PyQt6.QtWidgets import QMessageBox
-from PyQt6.QtWidgets import QMessageBox, QProgressDialog
-from PyQt6.QtPrintSupport import QPrinter
-from PyQt6.QtGui import QTextDocument
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, 
-                             QPushButton, QVBoxLayout, QGridLayout, QFileDialog, 
-                             QGroupBox, QTextEdit, QHBoxLayout, QDialog)
-import os
-import time
 from PyQt6.QtPrintSupport import QPrinter
 from PyQt6.QtGui import QImage, QPixmap, QTextDocument
 from PyQt6.QtCore import QThread, pyqtSignal, Qt
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel, 
+                             QPushButton, QVBoxLayout, QGridLayout, QFileDialog, 
+                             QGroupBox, QTextEdit, QHBoxLayout, QDialog,
+                             QTableWidget, QTableWidgetItem, QHeaderView,
+                             QProgressDialog, QMessageBox, QComboBox) 
 
-# --- DATABASE LAYER ---
+class CameraSettingsDialog(QDialog):
+    def __init__(self, current_configs):
+        super().__init__()
+        self.setWindowTitle("Camera Configuration")
+        self.layout = QVBoxLayout(self)
+        self.configs = current_configs
+        self.combos = {}
+
+        # Scan for available cameras (Check indices 0-5)
+        available_ids = self.scan_cameras()
+
+        for task in self.configs.keys():
+            row = QHBoxLayout()
+            row.addWidget(QLabel(f"{task.capitalize()} Source:"))
+            
+            combo = QComboBox()
+            for cam_id in available_ids:
+                combo.addItem(f"Camera {cam_id}", cam_id)
+            
+            # Set current index if it exists in available list
+            index = combo.findData(self.configs[task])
+            if index >= 0: combo.setCurrentIndex(index)
+            
+            self.combos[task] = combo
+            row.addWidget(combo)
+            self.layout.addLayout(row)
+
+        self.save_btn = QPushButton("Save & Restart Feeds")
+        self.save_btn.clicked.connect(self.accept)
+        self.layout.addWidget(self.save_btn)
+
+    def scan_cameras(self):
+        """Probes system for available camera indices."""
+        available = []
+        for i in range(5):
+            cap = cv2.VideoCapture(i)
+            if cap.isOpened():
+                available.append(i)
+                cap.release()
+        return available if available else [0] # Default to 0 if none found
+
+    def get_results(self):
+        return {task: combo.currentData() for task, combo in self.combos.items()}
 
 class StatsDashboard(QDialog):
     def __init__(self, db_manager):
@@ -117,8 +150,7 @@ class StatsDashboard(QDialog):
             {self.stats_box.toPlainText()}
             </pre>
             <br>
-            <p><i>Disclaimer: This report is a decision-support summary. 
-            All AI detections require clinical verification.</i></p>
+            <p><i>
             """
             doc.setHtml(html_content)
             doc.print(printer)
@@ -126,7 +158,7 @@ class StatsDashboard(QDialog):
             QMessageBox.information(self, "Export Successful", f"Report saved to:\n{file_path}")
 
 class ReviewGallery(QDialog):
-    def __init__(self, title, image_list, db_manager, total_count=0): # Added total_count
+    def __init__(self, title, image_list, db_manager, total_count=0):
         super().__init__()
         self.db = db_manager
         self.task = title
@@ -207,14 +239,12 @@ class ReviewGallery(QDialog):
                 f.write(f"Review Date: {time.ctime()}\n")
                 f.write("-" * 40 + "\n")
                 
-                # --- THIS IS THE PART YOU REQUESTED ---
                 f.write(f"Total Images Processed in Batch: {self.total_count}\n")
                 f.write(f"Confirmed Flagged Cases:        {len(self.images)}\n")
                 
                 if self.total_count > 0:
                     percentage = (len(self.images) / self.total_count) * 100
                     f.write(f"Detection Percentage:           {percentage:.2f}%\n")
-                # --------------------------------------
                 
                 f.write("-" * 40 + "\n")
                 for path, status in self.images:
@@ -286,7 +316,7 @@ class HistoryWindow(QDialog):
         self.table.setColumnCount(4)
         self.table.setHorizontalHeaderLabels(["ID", "Timestamp", "Condition", "Status"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers) # Make read-only
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers) 
         
         layout.addWidget(self.table)
         
@@ -310,8 +340,6 @@ class HistoryWindow(QDialog):
                     self.table.setItem(i, j, QTableWidgetItem(str(value)))
         except Exception as e:
             print(f"Error loading history: {e}")
-
-# --- WORKER THREAD ---
 
 class VideoWorker(QThread):
     image_ready = pyqtSignal(QImage, str)
@@ -362,8 +390,6 @@ class VideoWorker(QThread):
         self.running = False
         self.wait()
 
-# --- MAIN INTERFACE ---
-
 class NeonatalApp(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -383,7 +409,6 @@ class NeonatalApp(QMainWindow):
         self.feed_labels = {}
         self.status_labels = {} 
 
-       # Updated to match the keys your analyzers/update_screen expect
         sections = [
             ("torticollis", "Torticollis/Seizure", 0, 0),
             ("jaundice", "Jaundice Detection", 0, 1),
@@ -395,24 +420,23 @@ class NeonatalApp(QMainWindow):
             group.setStyleSheet("font-weight: bold; color: #8be9fd; border: 1px solid #44475a; margin-top: 10px;")
             vbox = QVBoxLayout()
 
-            # 1. ADD THE VIDEO FEED LABEL (Fixes the KeyError)
             # This is where the camera feed or uploaded images are displayed
             feed = QLabel("No Video Feed")
             feed.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            feed.setFixedSize(320, 240) # Adjust size as needed
+            feed.setFixedSize(600, 300) # Adjust size as needed
             feed.setStyleSheet("background-color: black; border: 1px solid #282a36;")
             
-            self.feed_labels[key] = feed # <--- Maps the feed to the dictionary
+            self.feed_labels[key] = feed 
             vbox.addWidget(feed)
 
-            # 2. Status Label
+            # Status Label
             label = QLabel("Status: Normal")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             label.setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
-            self.status_labels[key] = label # <--- Maps the status
+            self.status_labels[key] = label
             vbox.addWidget(label)
 
-            # 3. Action Buttons
+            # Action Buttons
             btn_layout = QHBoxLayout()
 
             btn_upload = QPushButton("Upload")
@@ -433,7 +457,6 @@ class NeonatalApp(QMainWindow):
             group.setLayout(vbox)
             grid.addWidget(group, r, c)
 
-        # --- Global Buttons ---
         bottom_nav = QHBoxLayout()
         self.btn_view_history = QPushButton("📋 View Full Detection Log")
         self.btn_stats = QPushButton("📊 Performance Stats")
@@ -448,8 +471,12 @@ class NeonatalApp(QMainWindow):
         bottom_nav.addWidget(self.btn_view_history)
         bottom_nav.addWidget(self.btn_stats)
         grid.addLayout(bottom_nav, 2, 0, 1, 2)
+
+        self.btn_settings = QPushButton("⚙ Camera Settings")
+        self.btn_settings.setMinimumHeight(45)
+        self.btn_settings.clicked.connect(self.open_camera_settings)
+        bottom_nav.addWidget(self.btn_settings)
     
-        # ... (Keep Thread initialization the same) ...
         self.threads = {}
         for i, key in enumerate(["torticollis", "jaundice", "respiratory"]):
             worker = VideoWorker(source=i, task=key, analyzer=self.analyzers[key])
@@ -458,40 +485,65 @@ class NeonatalApp(QMainWindow):
             worker.start()
             self.threads[key] = worker
 
+    def open_camera_settings(self):
+        # Get current IDs from active threads
+        current_ids = {key: thread.source for key, thread in self.threads.items()}
+        
+        dialog = CameraSettingsDialog(current_ids)
+        if dialog.exec():
+            new_configs = dialog.get_results()
+            
+            # Restart Threads with new IDs
+            for task, new_id in new_configs.items():
+                if self.threads[task].source != new_id:
+                    print(f"Restarting {task} on Camera {new_id}")
+                    self.threads[task].stop()
+                    
+                    # Create new worker
+                    worker = VideoWorker(source=new_id, task=task, analyzer=self.analyzers[task])
+                    worker.image_ready.connect(self.update_screen)
+                    worker.detection_update.connect(self.handle_detection)
+                    worker.start()
+                    self.threads[task] = worker
+
     def open_stats(self):
         self.stats_window = StatsDashboard(self.db)
         self.stats_window.exec()
 
     def reset_analyzer_logic(self, task):
         """Calls the internal analyzer reset and clears the UI status."""
-        # 1. Call the method in the analyzer class
+        # Call the method in the analyzer class
         if task in self.analyzers:
             self.analyzers[task].reset_detection_counter()
             print(f"DEBUG: Internal counter reset for {task}")
 
-        # 2. Reset the main status label for this section
+        # Reset the main status label for this section
         if task in self.status_labels:
             self.status_labels[task].setText(f"{task.capitalize()}: Normal")
             self.status_labels[task].setStyleSheet("color: #55ff55; font-weight: bold;")
         
-        # 3. Special case: Reset seizure label if torticollis was reset
+        # Special case: Reset seizure label if torticollis was reset
         if task == "torticollis" and "seizure" in self.status_labels:
             self.status_labels["seizure"].setText("Seizure: Normal")
             self.status_labels["seizure"].setStyleSheet("color: #55ff55; font-weight: bold;")
 
     def update_screen(self, task, q_img):   
         """Displays the camera frame in the correct UI box."""
-        # FIX: If the arguments arrived in the wrong order, swap them
+        
         if isinstance(task, QImage):
             task, q_img = q_img, task
 
-        # Now 'task' is guaranteed to be the string (e.g., 'torticollis')
         if task not in self.feed_labels:
             print(f"Warning: No feed label found for task: {task}")
             return
 
-        # Display the image
+        # Ensure there is image to display
+        if q_img is None or q_img.isNull():
+            return
+
         pixmap = QPixmap.fromImage(q_img)
+        
+        # Scale the image to fit the specific label's current size
         scaled_pixmap = pixmap.scaled(
             self.feed_labels[task].size(), 
             Qt.AspectRatioMode.KeepAspectRatio, 
@@ -507,7 +559,6 @@ class NeonatalApp(QMainWindow):
             return
 
         if task == "torticollis":
-            # Determine if we have (tilt, seizure) or just (tilt)
             if isinstance(result, (list, tuple)):
                 is_tilt, is_seizure = result
             else:
@@ -548,7 +599,7 @@ class NeonatalApp(QMainWindow):
                 # Get analysis from the specific analyzer
                 final_frame, result = self.analyzers[task].analyze_single_frame(img)
                 
-                # Update the status label (the logic now handles single/double results)
+                # Update the status label
                 self.handle_detection(task, result)
 
                 # Convert and update the image display
@@ -620,7 +671,7 @@ class NeonatalApp(QMainWindow):
     def open_history(self):
         """Opens the history dialog."""
         self.history_dialog = HistoryWindow(self.db)
-        self.history_dialog.exec() # .exec() makes it a modal pop-up
+        self.history_dialog.exec()
 
     def closeEvent(self, event):
         for t in self.threads.values(): t.stop()
