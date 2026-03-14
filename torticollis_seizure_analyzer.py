@@ -121,13 +121,13 @@ class TorticollisSeizureAnalyzer:
                     detected = True
                     cv2.putText(annotated_frame, "HIGH MOVEMENT ALERT", (50, 100), 
                                 cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+
             except Exception as e:
                 print(f"Error calculating movement: {e}")
                 continue
                 
-        # Update state for the next frame
-        self.prev_keypoints = coords
-        self.last_seizure_reading = current_time
+            self.prev_keypoints = coords
+            self.last_seizure_reading = current_time
 
         return annotated_frame, detected
 
