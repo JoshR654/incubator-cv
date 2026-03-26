@@ -73,7 +73,7 @@ class TorticollisSeizureAnalyzer:
         self.seizure_detection_counter = 0
 
     def get_torticollis_detected(self) -> bool:
-        return self.torticollis_detection_counter > 30
+        return self.torticollis_detection_counter > 1
 
     def get_seizure_detected(self) -> bool:
         return self.seizure_detection_counter > 30

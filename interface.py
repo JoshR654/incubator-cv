@@ -15,7 +15,26 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel,
                              QPushButton, QVBoxLayout, QGridLayout, QFileDialog, 
                              QGroupBox, QTextEdit, QHBoxLayout, QDialog,
                              QTableWidget, QTableWidgetItem, QHeaderView,
-                             QProgressDialog, QMessageBox, QComboBox) 
+                             QProgressDialog, QMessageBox, QComboBox)
+import requests
+import threading
+import asyncio
+from stream_server import run_bridge 
+import firebase_admin
+from firebase_admin import credentials, messaging
+import datetime
+
+# Initialize Firebase Admin with your service account key
+# Make sure 'serviceAccountKey.json' is in the same folder as this script!
+if not firebase_admin._apps:
+    cred = credentials.Certificate('serviceAccountKey.json')
+    firebase_admin.initialize_app(cred)
+
+def start_stream():
+    # This creates a brand new "loop" just for the video stream
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    loop.run_until_complete(run_bridge())
 
 class CameraSettingsDialog(QDialog):
     def __init__(self, current_configs):
@@ -392,6 +411,7 @@ class VideoWorker(QThread):
 
 class NeonatalApp(QMainWindow):
     def __init__(self):
+        self.start = time.time()
         super().__init__()
         self.setWindowTitle("Neonatal Diagnostic Suite & Database")
         self.db = DatabaseManager()
@@ -485,6 +505,38 @@ class NeonatalApp(QMainWindow):
             worker.start()
             self.threads[key] = worker
 
+    def trigger_mobile_alert(self, condition, severity="High"):
+        if time.time() - self.start > 5 :
+            # Define a small sub-function that does the actual work
+            def send_task():
+                now = datetime.datetime.now().strftime("%H:%M:%S") # e.g., 21:45:02
+
+                message = messaging.Message(
+                    notification=messaging.Notification(
+                        title=f"⚠️ {condition} Alert",
+                        body=f"[{now}] AI detected {condition}. Review live stream.", # Timestamp makes it unique
+                    ),
+                    topic="incubator_alerts",
+                )
+
+                message = messaging.Message(
+                    notification=messaging.Notification(
+                        title=f"⚠️ {condition} Alert",
+                        body=f"AI detected {condition}. Review live stream.",
+                    ),
+                    topic="incubator_alerts",
+                )
+                try:
+                    messaging.send(message)
+                    print(f"✅ Background alert sent for {condition}")
+                except Exception as e:
+                    print(f"❌ Background alert failed: {e}")
+            self.start = time.time()
+
+            # Start the sub-function in a separate thread so it doesn't stop the video
+            alert_thread = threading.Thread(target=send_task)
+            alert_thread.start()
+
     def open_camera_settings(self):
         # Get current IDs from active threads
         current_ids = {key: thread.source for key, thread in self.threads.items()}
@@ -569,20 +621,25 @@ class NeonatalApp(QMainWindow):
                 label.setText("Seizure: DETECTED")
                 label.setStyleSheet("font-size: 14px; color: #ff5555; font-weight: bold; padding: 5px;")
                 self.db.log_detection("seizure", True)
+                self.trigger_mobile_alert("Seizure")
             elif is_tilt:
                 label.setText("Torticollis: DETECTED")
                 label.setStyleSheet("font-size: 14px; color: #ffb86c; font-weight: bold; padding: 5px;")
                 self.db.log_detection("torticollis", True)
+                self.trigger_mobile_alert("Torticollis")
             else:
                 label.setText("Status: Normal")
                 label.setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
-        
         else:
             # Standard logic for Jaundice and Respiratory
             if result:
                 label.setText(f"{task.capitalize()}: DETECTED")
                 label.setStyleSheet("font-size: 14px; color: #ff5555; font-weight: bold; padding: 5px;")
                 self.db.log_detection(task, True)
+                if task == "jaundice" :
+                    self.trigger_mobile_alert("Jaundice")
+                else :
+                    self.trigger_mobile_alert("Respiratory Distress")
             else:
                 label.setText("Status: Normal")
                 label.setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
@@ -678,6 +735,9 @@ class NeonatalApp(QMainWindow):
         event.accept()
 
 if __name__ == "__main__":
+    stream_thread = threading.Thread(target=start_stream, daemon=True)
+    stream_thread.start()
+    
     app = QApplication(sys.argv)
     window = NeonatalApp()
     window.show()
