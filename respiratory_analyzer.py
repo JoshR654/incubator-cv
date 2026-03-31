@@ -51,10 +51,6 @@ class RespiratoryAnalyzer:
         return annotated_frame, detected
 
     def process_frame(self, frame):
-        """
-        Main entry point. Logic mirrored from your prototype but 
-        returning (annotated_frame, status_text, altitude)
-        """
         h, w = frame.shape[:2]
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         frame_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
