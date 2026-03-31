@@ -23,6 +23,7 @@ class JaundiceAnalyzer:
         self.detection_counter = 0
         self.start = time.time()
         self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
+        self.score_history = collections.deque(maxlen=10)
 
     def analyze_detections(self, frame) -> tuple:
         results = self.process_frame(frame)
@@ -52,77 +53,85 @@ class JaundiceAnalyzer:
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         return self.face_mesh.process(rgb_frame), self.hands.process(rgb_frame)
 
+    def get_bili_score(self, roi, sensitivity_boost=1.0):
+        if roi is None or roi.size == 0: return 0
+        avg = np.mean(roi, axis=(0,1)) # B, G, R
+        
+        # Chromaticity Normalization: 
+        # We look at the 'Yellow' component (G+R) relative to the 'Blue' component.
+        # Adding a 1.1 multiplier to Blue helps filter out sensor noise.
+        score = (avg[1] + avg[2]) / (1.1 * avg[0] + 1e-6)
+        return score * sensitivity_boost
+
     def process_frame(self, frame):
-        # 1. Get ALL landmarks (Face for eyes/ears, Hands for nails)
         results_face, results_hands = self.get_landmarks(frame)
         h, w = frame.shape[:2]
         
-        all_scores = []
+        active_sites = []
         mask_active = False
 
-        def calculate_bili(roi):
-            if roi.size == 0: return None
-            avg = np.mean(roi, axis=(0,1))
-            # Balanced Bili-Index: (G + R) / (1.2 * B)
-            # 1.2 buffer helps ignore minor camera blue-noise
-            return (avg[1] + avg[2]) / (1.2 * avg[0] + 1e-6)
-
-        # --- SITE A: EYES (Priority 1) ---
         if results_face and results_face.multi_face_landmarks:
             face = results_face.multi_face_landmarks[0]
+
+            # --- BIOMARKER 1: EYES (SCLERA) + MASK CHECK ---
+            eye_vals = []
             for idx in [33, 133, 362, 263]:
                 px, py = int(face.landmark[idx].x*w), int(face.landmark[idx].y*h)
                 roi = frame[max(0,py-2):min(h,py+2), max(0,px-2):min(w,px+2)].astype(float)
                 
-                # MASK CHECK: If eye area is dark (<40), phototherapy mask is present
-                if np.mean(roi) < 40:
+                # MASK LOGIC: If the eye area is too dark, a phototherapy mask is likely
+                if np.mean(roi) < 35:
                     mask_active = True
                     cv2.rectangle(frame, (px-2, py-2), (px+2, py+2), (0, 0, 255), -1)
                     continue
                 
-                score = calculate_bili(roi)
-                if score: 
-                    all_scores.append(score)
+                score = self.get_bili_score(roi, sensitivity_boost=1.0)
+                if score > 1.35: # Threshold for Eye Yellowing
+                    eye_vals.append(score)
                     cv2.rectangle(frame, (px-2, py-2), (px+2, py+2), (0, 255, 0), 1)
+            
+            if len(eye_vals) >= 1: active_sites.append("EYE")
 
-            # --- SITE B: EARS (Priority 2 / Backup) ---
-            # Ears (234, 454) are excellent jaundice indicators in neonates
+            # --- BIOMARKER 2: EARS (PINNA) ---
+            ear_triggered = False
             for idx in [234, 454]:
                 px, py = int(face.landmark[idx].x*w), int(face.landmark[idx].y*h)
                 roi = frame[max(0,py-4):min(h,py+4), max(0,px-4):min(w,px+4)].astype(float)
-                score = calculate_bili(roi)
-                if score:
-                    all_scores.append(score * 0.95) # Slight offset for skin vs sclera
+                # Ears are skin, so they need a higher threshold (1.50)
+                if self.get_bili_score(roi) > 1.50:
+                    ear_triggered = True
                     cv2.circle(frame, (px, py), 5, (255, 255, 0), 1)
+            if ear_triggered: active_sites.append("EAR")
 
-        # --- SITE C: FINGERNAILS (Priority 3 / Backup) ---
+        # --- BIOMARKER 3: FINGERNAILS ---
         if results_hands and results_hands.multi_hand_landmarks:
+            nail_triggered = False
             for hand in results_hands.multi_hand_landmarks:
-                for idx in [8, 12]: # Index and Middle fingertip
+                for idx in [8, 12]: # Index and Middle fingertips
                     px, py = int(hand.landmark[idx].x*w), int(hand.landmark[idx].y*h)
                     roi = frame[max(0,py-4):min(h,py+4), max(0,px-4):min(w,px+4)].astype(float)
-                    score = calculate_bili(roi)
-                    if score:
-                        all_scores.append(score * 0.90)
+                    if self.get_bili_score(roi) > 1.45:
+                        nail_triggered = True
                         cv2.circle(frame, (px, py), 5, (0, 255, 255), 1)
+            if nail_triggered: active_sites.append("NAIL")
 
-        # 2. DECISION LOGIC
-        final_val = np.mean(all_scores) if all_scores else 0
-        
-        # SENSITIVITY RECOVERY THRESHOLD
-        # We lower this to 1.30 to ensure we aren't "suffocating" the 200 batch
-        is_jaundice = final_val > 1.30
+        # --- DECISION LOGIC ---
+        # If any biomarker is triggered, we flag it. 
+        # If mask is active, we rely purely on Ear/Nail sites.
+        is_jaundice = len(active_sites) >= 1
         
         status = "Elevated" if is_jaundice else "NORMAL"
-        if mask_active and not is_jaundice: 
-            status = "MASK DETECTED - Monitoring Skin"
-        
         color = (0, 165, 255) if is_jaundice else (0, 255, 0)
-        cv2.putText(frame, f"Bili-Confidence: {final_val:.2f}", (10, 30), 1, 1.2, color, 2)
+        
+        if mask_active:
+            cv2.putText(frame, "EYE MASK DETECTED", (10, 90), 1, 1.2, (0, 0, 255), 2)
+            if not is_jaundice: status = "MASKED / MONITORING SKIN"
+
+        cv2.putText(frame, f"Sites Triggered: {len(active_sites)}", (10, 30), 1, 1.2, color, 2)
         cv2.putText(frame, f"Status: {status}", (10, 60), 1, 1.2, color, 2)
         
-        return frame, (final_val, status)
-
+        return frame, (len(active_sites), status)
+    
     def get_detected(self):
         # Adjusted for testing: True if jaundice is seen for more than 5 frames
         return self.detection_counter > 30
