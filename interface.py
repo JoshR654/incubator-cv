@@ -533,7 +533,7 @@ class NeonatalApp(QMainWindow):
                 message = messaging.Message(
                     notification=messaging.Notification(
                         title=f"⚠️ {condition} Alert",
-                        body=f"[{now}] AI detected {condition}. Review live stream.", 
+                        body=f"[{now}] Incubator detected {condition}. Review live stream.", 
                     ),
                     topic="incubator_alerts",
                 )
@@ -659,7 +659,7 @@ class NeonatalApp(QMainWindow):
         folder_path = QFileDialog.getExistingDirectory(self, "Select Folder")
         if not folder_path: return
 
-        temp_dir = os.path.join(folder_path, "ai_results_temp")
+        temp_dir = os.path.join(folder_path, "results_temp")
         os.makedirs(temp_dir, exist_ok=True)
 
         files = [f for f in os.listdir(folder_path) if f.lower().endswith(('.jpg', '.png', '.jpeg'))]

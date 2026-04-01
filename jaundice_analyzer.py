@@ -128,3 +128,6 @@ class JaundiceAnalyzer:
     
     def get_detected(self):
         return self.detection_counter > 30
+    
+    def reset_detection_counter(self):
+        self.detection_counter = 0
