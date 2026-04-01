@@ -5,7 +5,7 @@ import mediapipe as mp
 import collections
 
 class JaundiceAnalyzer:
-    S_BETWEEN_READINGS = 0.1 # Reduced to capture more frames in batch testing
+    S_BETWEEN_READINGS = 0.1
 
     def __init__(self):
         self.mp_face_mesh = mp.solutions.face_mesh
@@ -18,19 +18,15 @@ class JaundiceAnalyzer:
         )
         self.hands = self.mp_hands.Hands(static_image_mode=False, max_num_hands=2)
         
-        # CRITICAL FIX: Match the threshold used in process_frame
-        self.YELLOW_THRESHOLD = 1.75 # Slightly lowered to increase 10/200 sensitivity
+        self.YELLOW_THRESHOLD = 1.75
         self.detection_counter = 0
         self.start = time.time()
-        self.clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
-        self.score_history = collections.deque(maxlen=10)
 
     def analyze_detections(self, frame) -> tuple:
         results = self.process_frame(frame)
         annotated_frame = results[0]
         score, status = results[1]
 
-        # Use the status string for consistency
         if status == "Elevated":
             self.detection_counter += 1
 
@@ -57,9 +53,8 @@ class JaundiceAnalyzer:
         if roi is None or roi.size == 0: return 0
         avg = np.mean(roi, axis=(0,1)) # B, G, R
         
-        # Chromaticity Normalization: 
-        # We look at the 'Yellow' component (G+R) relative to the 'Blue' component.
-        # Adding a 1.1 multiplier to Blue helps filter out sensor noise.
+        # look at the 'Yellow' component (G+R) relative to the 'Blue' component
+        # 1.1 multiplier to help filter out sensor noise.
         score = (avg[1] + avg[2]) / (1.1 * avg[0] + 1e-6)
         return score * sensitivity_boost
 
@@ -73,13 +68,13 @@ class JaundiceAnalyzer:
         if results_face and results_face.multi_face_landmarks:
             face = results_face.multi_face_landmarks[0]
 
-            # --- BIOMARKER 1: EYES (SCLERA) + MASK CHECK ---
+            # EYES (SCLERA) + MASK CHECK
             eye_vals = []
             for idx in [33, 133, 362, 263]:
                 px, py = int(face.landmark[idx].x*w), int(face.landmark[idx].y*h)
                 roi = frame[max(0,py-2):min(h,py+2), max(0,px-2):min(w,px+2)].astype(float)
                 
-                # MASK LOGIC: If the eye area is too dark, a phototherapy mask is likely
+                # if  eye area too dark, phototherapy mask is likely
                 if np.mean(roi) < 35:
                     mask_active = True
                     cv2.rectangle(frame, (px-2, py-2), (px+2, py+2), (0, 0, 255), -1)
@@ -92,7 +87,7 @@ class JaundiceAnalyzer:
             
             if len(eye_vals) >= 1: active_sites.append("EYE")
 
-            # --- BIOMARKER 2: EARS (PINNA) ---
+            # EARS (PINNA)
             ear_triggered = False
             for idx in [234, 454]:
                 px, py = int(face.landmark[idx].x*w), int(face.landmark[idx].y*h)
@@ -103,7 +98,7 @@ class JaundiceAnalyzer:
                     cv2.circle(frame, (px, py), 5, (255, 255, 0), 1)
             if ear_triggered: active_sites.append("EAR")
 
-        # --- BIOMARKER 3: FINGERNAILS ---
+        # FINGERNAILS
         if results_hands and results_hands.multi_hand_landmarks:
             nail_triggered = False
             for hand in results_hands.multi_hand_landmarks:
@@ -115,9 +110,8 @@ class JaundiceAnalyzer:
                         cv2.circle(frame, (px, py), 5, (0, 255, 255), 1)
             if nail_triggered: active_sites.append("NAIL")
 
-        # --- DECISION LOGIC ---
-        # If any biomarker is triggered, we flag it. 
-        # If mask is active, we rely purely on Ear/Nail sites.
+        # If any biomarker is triggered flag jaundice
+        # If mask is active, rely purely on Ear/Nail readings
         is_jaundice = len(active_sites) >= 1
         
         status = "Elevated" if is_jaundice else "NORMAL"
@@ -133,5 +127,4 @@ class JaundiceAnalyzer:
         return frame, (len(active_sites), status)
     
     def get_detected(self):
-        # Adjusted for testing: True if jaundice is seen for more than 5 frames
         return self.detection_counter > 30
