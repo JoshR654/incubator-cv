@@ -178,7 +178,7 @@ class ReviewGallery(QDialog):
         self.total_count = total_count
         self.setWindowTitle(f"Batch Review: {title}")
         self.setMinimumSize(800, 650)
-        self.images = image_list # Format: [(path, reason_str, is_positive), ...]
+        self.images = image_list
         self.index = 0
 
         layout = QVBoxLayout()
@@ -197,7 +197,6 @@ class ReviewGallery(QDialog):
         self.btn_prev = QPushButton("◀ Previous")
         self.btn_next = QPushButton("Next ▶")
         
-        # Changed text to explicitly reflect updating the stats
         self.btn_false_positive = QPushButton("❌ Mark as False Positive")
         self.btn_false_positive.setStyleSheet("background-color: #ff5555; color: white; font-weight: bold;")
         
@@ -232,12 +231,11 @@ class ReviewGallery(QDialog):
             self.img_label.setPixmap(scaled)
             
             color = "#ff5555" if is_positive else "#50fa7b"
-            status_text = "AI FLAGGED" if is_positive else "NORMAL"
+            status_text = "FLAGGED" if is_positive else "NORMAL"
             
             self.info_label.setText(f"Image {self.index + 1}/{len(self.images)}: {os.path.basename(path)}\nStatus: {status_text} | Details: {reason}")
             self.info_label.setStyleSheet(f"font-weight: bold; color: {color}; font-size: 14px;")
             
-            # Only allow marking as false positive if the AI originally flagged it
             self.btn_false_positive.setEnabled(is_positive and "False Positive" not in reason)
 
         self.btn_prev.setEnabled(self.index > 0)
@@ -460,7 +458,6 @@ class NeonatalApp(QMainWindow):
             self.feed_labels[key] = feed 
             vbox.addWidget(feed)
 
-            # --- DUAL LABEL LOGIC FOR TORTICOLLIS / SEIZURE ---
             if key == "torticollis":
                 label_tort = QLabel("Torticollis: Normal")
                 label_seiz = QLabel("Seizure: Normal")
@@ -633,7 +630,6 @@ class NeonatalApp(QMainWindow):
                 label.setStyleSheet("font-size: 14px; color: #ff5555; font-weight: bold; padding: 5px;")
                 self.db.log_detection(task, True)
                 
-                # Dynamic alert string
                 alert_title = "Jaundice" if task == "jaundice" else "Respiratory Distress"
                 self.trigger_mobile_alert(alert_title)
             else:
@@ -650,7 +646,6 @@ class NeonatalApp(QMainWindow):
             if img is not None:
                 final_frame, result = self.analyzers[task].analyze_single_frame(img)
                 
-                # Deconstruct tuple if torticollis pipeline
                 if task == "torticollis":
                     self.handle_detection("torticollis", result[0])
                     self.handle_detection("seizure", result[1])
@@ -670,7 +665,7 @@ class NeonatalApp(QMainWindow):
         files = [f for f in os.listdir(folder_path) if f.lower().endswith(('.jpg', '.png', '.jpeg'))]
         total_count = len(files) 
         
-        all_items = [] # We now store ALL images, not just flagged ones
+        all_items = []
 
         progress = QProgressDialog(f"Analyzing {total_count} images...", "Cancel", 0, total_count, self)
         progress.show()
@@ -698,7 +693,6 @@ class NeonatalApp(QMainWindow):
                 out_path = os.path.join(temp_dir, f"AI_{filename}")
                 cv2.imwrite(out_path, annotated_frame)
                 
-                # Append to list regardless of whether it's positive or negative
                 all_items.append((out_path, reason_str, is_positive))
 
                 if is_positive:
