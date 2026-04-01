@@ -64,7 +64,7 @@ class TorticollisSeizureAnalyzer:
         annotated_frame = results_tort[0]
 
         # Return the annotated frame and whether the detections have come back positive
-        return annotated_frame, results_tort[1]
+        return annotated_frame, (results_tort[1], False)
 
     def reset_detection_counter(self):
         self.torticollis_detection_counter = 0
