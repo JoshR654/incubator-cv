@@ -1,0 +1,16 @@
+FULL CLINICAL BATCH REPORT: TORTICOLLIS
+Review Date: Tue Mar 31 22:52:02 2026
+============================================================
+Total Images Processed: 6
+Total Positive (Flagged): 0
+Total Negative (Cleared): 6
+Detection Percentage: 0.00%
+============================================================
+DETAILED BREAKDOWN:
+------------------------------------------------------------
+[FLAGGED]  | FILE: AI_download.jpeg     | REASON: Tilt Detected
+[CLEARED]  | FILE: AI_images.jpeg       | REASON: False Positive Override (Was: Tilt Detected)
+[FLAGGED]  | FILE: AI_download (1).jpeg | REASON: Tilt Detected
+[FLAGGED]  | FILE: AI_download (2).jpeg | REASON: Tilt Detected
+[FLAGGED]  | FILE: AI_Screen_Shot_2013-04-26_at_10.39.55_AM.png | REASON: Tilt Detected
+[FLAGGED]  | FILE: AI_Screenshot 2026-02-19 at 2.57.52 PM.png | REASON: Tilt Detected
