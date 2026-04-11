@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QLabel,
 import requests
 import threading
 import asyncio
-from stream_server import run_bridge 
+from stream_server import run_bridge, video_track
 import firebase_admin
 from firebase_admin import credentials, messaging
 import datetime
@@ -388,46 +388,51 @@ class VideoWorker(QThread):
         self.source = source
         self.name = name
         self.analyzers = analyzers if isinstance(analyzers, list) else [analyzers]
-        self._running = True # Use a private variable for the loop
+        self.running = True
 
     def run(self):
-        print(f"Attempting to open {self.name} on Index {self.source}...")
         cap = cv2.VideoCapture(self.source)
-        
-        # Optimization for Pi 5 power/bandwidth
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1) # Reduce lag
-
-        if not cap.isOpened():
-            print(f"CRITICAL: Could not open camera {self.source} for {self.name}")
-            return
-
-        while self._running:
+        
+        while self.running:
             ret, frame = cap.read()
-            if ret and frame is not None:
-                processed_frame = frame.copy()
-                for analyzer in self.analyzers:
-                    try:
-                        result = analyzer.analyze(processed_frame)
-                        
-                        is_detected = result[0] if isinstance(result, tuple) else result
-                        self.detection_update.emit(self.name, bool(is_detected))
-                    except Exception as e:
-                        print(f"Analyzer Error in {self.name}: {e}")
+            if not ret:
+                time.sleep(1)
+                continue
 
-                self.image_update.emit(processed_frame, self.name)
-            else:
-                print(f"Frame lost on {self.name} (Index {self.source})")
-                time.sleep(0.1)
-                
+            processed_output = frame.copy()
+
+            for analyzer in self.analyzers:
+                try:
+                    processed_output, result = analyzer.analyze_single_frame(processed_output)
+                    
+                    # Handle Signal Updates
+                    if "Torticollis" in analyzer.__class__.__name__:
+                        self.detection_update.emit("torticollis", bool(result[0]))
+                        self.detection_update.emit("seizure", bool(result[1]))
+                    elif "Jaundice" in analyzer.__class__.__name__:
+                        self.detection_update.emit("jaundice", bool(result))
+                    elif "Respiratory" in analyzer.__class__.__name__:
+                        self.detection_update.emit("respiratory", bool(result))
+
+
+                    if self.name == "shared":
+                        video_track.update_frame(processed_output)
+
+                    self.image_update.emit(processed_output, self.name)
+                except Exception as e:
+                    print(f"Analyzer Error in {self.name}: {e}")
+
+            self.image_update.emit(processed_output, self.name)
+            time.sleep(0.01) 
+
         cap.release()
-        print(f"Thread for {self.name} stopped safely.")
 
     def stop(self):
-        """This is the method the UI was looking for"""
-        self._running = False
-        self.wait() 
+        self.running = False
+        self.quit()
+        self.wait()
         
 class NeonatalApp(QMainWindow):
     def __init__(self):
@@ -549,10 +554,10 @@ class NeonatalApp(QMainWindow):
 
         for name, thread in self.threads.items():
             thread.image_update.connect(self.update_screen)
-            thread.detection_update.connect(self.handle_detection)
+            thread.detection_update.connect(self.handle_detection) 
             
             thread.start()
-            print(f"System: {name} monitoring started on camera.")
+            print(f"System: {name} monitoring started on camera {thread.source}")
 
     def trigger_mobile_alert(self, condition, severity="High"):
         if time.time() - self.start > 5 :
@@ -766,6 +771,8 @@ class NeonatalApp(QMainWindow):
         print("All threads stopped safely.")
 
 if __name__ == "__main__":
+    # Start the WebRTC bridge in a background thread
+    # It will wait for the update_frame calls from the GUI
     stream_thread = threading.Thread(target=start_stream, daemon=True)
     stream_thread.start()
     
