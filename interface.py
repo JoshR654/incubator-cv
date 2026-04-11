@@ -380,51 +380,55 @@ class HistoryWindow(QDialog):
             print(f"Error loading history: {e}")
 
 class VideoWorker(QThread):
-    image_ready = pyqtSignal(QImage, str)
+    image_update = pyqtSignal(np.ndarray, str)
     detection_update = pyqtSignal(str, bool)
 
-    def __init__(self, source=0, task="torticollis", analyzer=None):
+    def __init__(self, source, name, analyzers):
         super().__init__()
         self.source = source
-        self.task = task 
-        self.analyzer = analyzer
-        self.running = True
+        self.name = name
+        self.analyzers = analyzers if isinstance(analyzers, list) else [analyzers]
+        self._running = True # Use a private variable for the loop
 
     def run(self):
+        print(f"Attempting to open {self.name} on Index {self.source}...")
         cap = cv2.VideoCapture(self.source)
-        while self.running:
+        
+        # Optimization for Pi 5 power/bandwidth
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1) # Reduce lag
+
+        if not cap.isOpened():
+            print(f"CRITICAL: Could not open camera {self.source} for {self.name}")
+            return
+
+        while self._running:
             ret, frame = cap.read()
-            if not ret: 
-                time.sleep(0.1)
-                continue
+            if ret and frame is not None:
+                processed_frame = frame.copy()
+                for analyzer in self.analyzers:
+                    try:
+                        result = analyzer.analyze(processed_frame)
+                        
+                        is_detected = result[0] if isinstance(result, tuple) else result
+                        self.detection_update.emit(self.name, bool(is_detected))
+                    except Exception as e:
+                        print(f"Analyzer Error in {self.name}: {e}")
 
-            if self.task == "torticollis":
-                annotated_frame, (tort_detected, seiz_detected) = self.analyzer.analyze_detections(frame)
-                self.emit_processed_frame(annotated_frame)
-                
-                self.detection_update.emit("torticollis", tort_detected)
-                self.detection_update.emit("seizure", seiz_detected)
+                self.image_update.emit(processed_frame, self.name)
             else:
-                annotated_frame, detected = self.analyzer.analyze_detections(frame)
-                self.emit_processed_frame(annotated_frame)
-                self.detection_update.emit(self.task, detected)
-            
+                print(f"Frame lost on {self.name} (Index {self.source})")
+                time.sleep(0.1)
+                
         cap.release()
-
-    def emit_processed_frame(self, frame):
-        qt_img = self.convert_to_qt_logic(frame)
-        self.image_ready.emit(qt_img, self.task)
-
-    def convert_to_qt_logic(self, cv_img):
-        rgb_image = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB)
-        h, w, ch = rgb_image.shape
-        qt_image = QImage(rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888)
-        return qt_image.copy()
+        print(f"Thread for {self.name} stopped safely.")
 
     def stop(self):
-        self.running = False
-        self.wait()
-
+        """This is the method the UI was looking for"""
+        self._running = False
+        self.wait() 
+        
 class NeonatalApp(QMainWindow):
     def __init__(self):
         self.start = time.time()
@@ -524,12 +528,31 @@ class NeonatalApp(QMainWindow):
         bottom_nav.addWidget(self.btn_settings)
     
         self.threads = {}
-        for i, key in enumerate(["torticollis", "jaundice", "respiratory"]):
-            worker = VideoWorker(source=i, task=key, analyzer=self.analyzers[key])
-            worker.image_ready.connect(self.update_screen)
-            worker.detection_update.connect(self.handle_detection)
-            worker.start()
-            self.threads[key] = worker
+
+        self.show()
+        self.start_monitoring()
+        # for i, key in enumerate(["torticollis", "jaundice", "respiratory"]):
+        #     worker = VideoWorker(source=i, task=key, analyzer=self.analyzers[key])
+        #     worker.image_ready.connect(self.update_screen)
+        #     worker.detection_update.connect(self.handle_detection)
+        #     worker.start()
+        #     self.threads[key] = worker
+
+    def start_monitoring(self):
+        """Initializes and starts the camera threads."""
+        self.stop_threads()
+
+        self.threads = {
+            "shared": VideoWorker(0, "shared", [self.analyzers["torticollis"], self.analyzers["jaundice"]]),
+            "respiratory": VideoWorker(2, "respiratory", [self.analyzers["respiratory"]])
+        }
+
+        for name, thread in self.threads.items():
+            thread.image_update.connect(self.update_screen)
+            thread.detection_update.connect(self.handle_detection)
+            
+            thread.start()
+            print(f"System: {name} monitoring started on camera.")
 
     def trigger_mobile_alert(self, condition, severity="High"):
         if time.time() - self.start > 5 :
@@ -555,18 +578,21 @@ class NeonatalApp(QMainWindow):
 
     def open_camera_settings(self):
         current_ids = {key: thread.source for key, thread in self.threads.items()}
-        
         dialog = CameraSettingsDialog(current_ids)
         if dialog.exec():
             new_configs = dialog.get_results()
             
             for task, new_id in new_configs.items():
                 if self.threads[task].source != new_id:
-                    print(f"Restarting {task} on Camera {new_id}")
                     self.threads[task].stop()
                     
-                    worker = VideoWorker(source=new_id, task=task, analyzer=self.analyzers[task])
-                    worker.image_ready.connect(self.update_screen)
+                    # Fix the arguments here:
+                    analyzer_list = [self.analyzers[task]]
+                    if task == "shared":
+                        analyzer_list = [self.analyzers["torticollis"], self.analyzers["jaundice"]]
+                    
+                    worker = VideoWorker(new_id, task, analyzer_list)
+                    worker.image_update.connect(self.update_screen)
                     worker.detection_update.connect(self.handle_detection)
                     worker.start()
                     self.threads[task] = worker
@@ -589,23 +615,24 @@ class NeonatalApp(QMainWindow):
             self.status_labels[task].setText("Status: Normal")
             self.status_labels[task].setStyleSheet("font-size: 14px; color: #50fa7b; padding: 5px;")
 
-    def update_screen(self, task, q_img):   
-        if isinstance(task, QImage):
-            task, q_img = q_img, task
-
-        if task not in self.feed_labels:
+    def update_screen(self, frame, name):
+        if frame is None or not isinstance(frame, np.ndarray):
             return
 
-        if q_img is None or q_img.isNull():
-            return
+        try:
+            q_img = self.convert_to_qt(frame) # Make sure this helper exists!
+            if q_img is None or q_img.isNull():
+                return
 
-        pixmap = QPixmap.fromImage(q_img)
-        scaled_pixmap = pixmap.scaled(
-            self.feed_labels[task].size(), 
-            Qt.AspectRatioMode.KeepAspectRatio, 
-            Qt.TransformationMode.SmoothTransformation
-        )
-        self.feed_labels[task].setPixmap(scaled_pixmap)
+            # Check if name is 'shared' (for Torticollis/Jaundice) or 'respiratory'
+            if "shared" in name.lower() or "torticollis" in name.lower():
+                self.feed_labels["torticollis"].setPixmap(q_img)
+                self.feed_labels["jaundice"].setPixmap(q_img)
+            elif "respiratory" in name.lower():
+                self.feed_labels["respiratory"].setPixmap(q_img)
+
+        except Exception as e:
+            print(f"Error in update_screen for {name}: {e}")
 
     def handle_detection(self, task, result):
         label = self.status_labels.get(task)
@@ -716,11 +743,12 @@ class NeonatalApp(QMainWindow):
             self.gallery.show()
 
     def convert_to_qt(self, cv_img):
-        if cv_img is None: return QImage()
+        if cv_img is None: return QPixmap()
         rgb_image = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB)
         h, w, ch = rgb_image.shape
         qt_image = QImage(rgb_image.data, w, h, ch * w, QImage.Format.Format_RGB888)
-        return qt_image.copy()
+        
+        return QPixmap.fromImage(qt_image).scaled(600, 300, Qt.AspectRatioMode.KeepAspectRatio)
     
     def open_history(self):
         self.history_dialog = HistoryWindow(self.db)
@@ -729,6 +757,13 @@ class NeonatalApp(QMainWindow):
     def closeEvent(self, event):
         for t in self.threads.values(): t.stop()
         event.accept()
+
+    def stop_threads(self):
+        for name, thread in self.threads.items():
+            if thread.isRunning():
+                thread.running = False
+                thread.wait() 
+        print("All threads stopped safely.")
 
 if __name__ == "__main__":
     stream_thread = threading.Thread(target=start_stream, daemon=True)
