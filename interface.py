@@ -66,14 +66,20 @@ class CameraSettingsDialog(QDialog):
         self.layout.addWidget(self.save_btn)
 
     def scan_cameras(self):
-        """Probes system for available camera indices."""
         available = []
-        for i in range(5):
+        for i in [0, 2, 4, 6, 8, 10]: 
             cap = cv2.VideoCapture(i)
             if cap.isOpened():
-                available.append(i)
+                ret, frame = cap.read()
+                if ret:
+                    available.append(i)
                 cap.release()
-        return available if available else [0] # Default to 0 if none found
+                
+        for known in [0, 2, 4]:
+            if known not in available:
+                available.append(known)
+            
+        return sorted(list(set(available)))
 
     def get_results(self):
         return {task: combo.currentData() for task, combo in self.combos.items()}

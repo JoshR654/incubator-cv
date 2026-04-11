@@ -14,7 +14,7 @@ db = firestore.client()
 class CameraStreamTrack(VideoStreamTrack):
     def __init__(self):
         super().__init__()
-        self.cap = cv2.VideoCapture(0) # Adjust index if needed
+        self.cap = cv2.VideoCapture(0)
 
     async def recv(self):
         pts, time_base = await self.next_timestamp()
@@ -29,23 +29,17 @@ class CameraStreamTrack(VideoStreamTrack):
         return video_frame
 
 async def run_bridge():
-    # Define the ICE Server (STUN) correctly
     ice_server = RTCIceServer(urls=["stun:stun.l.google.com:19302"])
     
-    # Create the formal Configuration object
     config = RTCConfiguration(iceServers=[ice_server])
     
-    # Pass the config object instead of a dictionary
     pc = RTCPeerConnection(configuration=config)
     
-    # Add the camera track
     pc.addTrack(CameraStreamTrack())
 
-    # Create the "Signaling Offer"
     offer = await pc.createOffer()
     await pc.setLocalDescription(offer)
 
-    # 2. Push the Offer to Firestore 'rooms/incubator_1'
     room_ref = db.collection('rooms').document('incubator_1')
     room_ref.set({
         'offer': {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp}
@@ -53,7 +47,6 @@ async def run_bridge():
     
     print("🚀 Offer sent to Firebase. Open the Flutter app now...")
 
-    # 3. Wait for the Phone to send an 'answer'
     while True:
         doc = room_ref.get().to_dict()
         if doc and 'answer' in doc:
@@ -66,7 +59,6 @@ async def run_bridge():
             break
         await asyncio.sleep(1)
 
-    # Keep the connection alive
     await asyncio.sleep(3600) 
 
 if __name__ == "__main__":
