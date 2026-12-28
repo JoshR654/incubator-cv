@@ -1,3 +1,25 @@
-venv/
-venv/
+# Python
 .venv/
+venv/
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
+
+# Credentials
+serviceAccountKey.json
+.env
+
+# Generated data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+results_temp/
+batch_*_report.txt
+confirmed_*_report.txt
+
+# IDE
+.idea/

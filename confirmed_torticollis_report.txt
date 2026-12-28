@@ -1,0 +1,12 @@
+CONFIRMED CLINICAL REPORT: TORTICOLLIS
+Review Date: Sat Mar 14 10:18:00 2026
+----------------------------------------
+Total Images Processed in Batch: 6
+Confirmed Flagged Cases:        5
+Detection Percentage:           83.33%
+----------------------------------------
+FILE: AI_download.jpeg | STATUS: Tilt Detected
+FILE: AI_images.jpeg | STATUS: Tilt Detected
+FILE: AI_download (1).jpeg | STATUS: Tilt Detected
+FILE: AI_Screen_Shot_2013-04-26_at_10.39.55_AM.png | STATUS: Tilt Detected
+FILE: AI_Screenshot 2026-02-19 at 2.57.52 PM.png | STATUS: Tilt Detected
