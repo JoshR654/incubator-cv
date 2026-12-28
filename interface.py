@@ -690,8 +690,8 @@ class NeonatalApp(QMainWindow):
                 else:
                     self.handle_detection(task, result)
 
-                qt_img = self.convert_to_qt(final_frame)
-                self.update_screen(task, qt_img)
+                pixmap = self.convert_to_qt(final_frame)
+                self.feed_labels[task].setPixmap(pixmap)
 
     def batch_process_folder(self, task):
         folder_path = QFileDialog.getExistingDirectory(self, "Select Folder")

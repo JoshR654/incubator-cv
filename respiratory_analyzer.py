@@ -31,8 +31,9 @@ class RespiratoryAnalyzer:
             annotated_frame = results[0]
             # If the reading comes back positive, add to the detection counter
             status = results[1][0]
-            if not status == "ok" or not status == "unknown" or not status == "No data" or not status == "collecting" or not status == "..." or not status == "Stable rhythm":
+            if self.assign_detection_state(status):
                 self.detection_counter += 1
+            self.start = time.time()
 
         # Return the annotated frame and whether the detection counter is over 30
         return annotated_frame, self.get_detected()
@@ -43,12 +44,13 @@ class RespiratoryAnalyzer:
         results = self.process_frame(frame)
         annotated_frame = results[0]
         status = results[1][0]
-        detected = False
-        if not status == "ok" or not status == "unknown" or not status == "No data" or not status == "collecting" or not status == "..." or not status == "Stable rhythm":
-            detected = True
+        detected = self.assign_detection_state(status)
 
         # Return the annotated frame and whether the detection comes back positive
         return annotated_frame, detected
+
+    def assign_detection_state(self, status):
+        return status == "low_motion" or status == "erratic"
 
     def process_frame(self, frame):
         h, w = frame.shape[:2]

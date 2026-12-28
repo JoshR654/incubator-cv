@@ -50,12 +50,16 @@ class JaundiceAnalyzer:
         return self.face_mesh.process(rgb_frame), self.hands.process(rgb_frame)
 
     def get_bili_score(self, roi, sensitivity_boost=1.0):
-        if roi is None or roi.size == 0: return 0
-        avg = np.mean(roi, axis=(0,1)) # B, G, R
-        
-        # look at the 'Yellow' component (G+R) relative to the 'Blue' component
-        # 1.1 multiplier to help filter out sensor noise.
-        score = (avg[1] + avg[2]) / (1.1 * avg[0] + 1e-6)
+        if roi is None or roi.size == 0:
+            return 0
+
+        b, g, r = np.mean(
+            roi.astype(float),
+            axis=(0, 1)
+        )
+
+        score = (r + g - 2 * b) / (r + g + b + 1e-6)
+
         return score * sensitivity_boost
 
     def process_frame(self, frame):
@@ -81,7 +85,7 @@ class JaundiceAnalyzer:
                     continue
                 
                 score = self.get_bili_score(roi, sensitivity_boost=1.0)
-                if score > 1.35: # Threshold for Eye Yellowing
+                if score > 0.10: # Threshold for Eye Yellowing
                     eye_vals.append(score)
                     cv2.rectangle(frame, (px-2, py-2), (px+2, py+2), (0, 255, 0), 1)
             
@@ -93,7 +97,7 @@ class JaundiceAnalyzer:
                 px, py = int(face.landmark[idx].x*w), int(face.landmark[idx].y*h)
                 roi = frame[max(0,py-4):min(h,py+4), max(0,px-4):min(w,px+4)].astype(float)
                 # Ears are skin, so they need a higher threshold (1.50)
-                if self.get_bili_score(roi) > 1.50:
+                if self.get_bili_score(roi) > 0.125:
                     ear_triggered = True
                     cv2.circle(frame, (px, py), 5, (255, 255, 0), 1)
             if ear_triggered: active_sites.append("EAR")
@@ -105,7 +109,7 @@ class JaundiceAnalyzer:
                 for idx in [8, 12]: # Index and Middle fingertips
                     px, py = int(hand.landmark[idx].x*w), int(hand.landmark[idx].y*h)
                     roi = frame[max(0,py-4):min(h,py+4), max(0,px-4):min(w,px+4)].astype(float)
-                    if self.get_bili_score(roi) > 1.45:
+                    if self.get_bili_score(roi) > 0.1:
                         nail_triggered = True
                         cv2.circle(frame, (px, py), 5, (0, 255, 255), 1)
             if nail_triggered: active_sites.append("NAIL")
