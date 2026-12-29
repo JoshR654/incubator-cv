@@ -24,6 +24,8 @@ class TorticollisSeizureAnalyzer:
         self.seizure_start = time.time()
         self.torticollis_detection_counter = 0
         self.seizure_detection_counter = 0
+        self.consecutive_seizure_detection_counter = 0
+        self.consecutive_torticollis_detection_counter = 0
         self.prev_keypoints = None
         self.last_seizure_reading = time.time()
 
@@ -43,13 +45,23 @@ class TorticollisSeizureAnalyzer:
             results = self.process_torticollis(annotated_frame, model_results)
             annotated_frame = results[0]
             # If the reading comes back positive, add to the detection counter
-            if results[1]: self.torticollis_detection_counter += 1
+            if results[1]:
+                self.torticollis_detection_counterdetection_counter += 1
+                if self.consecutive_torticollis_detection_counter > 0:
+                    self.consecutive_torticollis_detection_counter += 1
+                else:
+                    self.consecutive_torticollis_detection_counter = 0
             self.torticollis_start = time.time()
 
         if seizure_elapsed > self.S_BETWEEEN_READINGS_SEIZURE:
             results = self.process_seizure(annotated_frame, model_results)
             annotated_frame = results[0]
-            if results[1]: self.seizure_detection_counter += 1
+            if results[1]:
+                self.seizure_detection_counter += 1
+                if self.consecutive_seizure_detection_counter > 0:
+                    self.consecutive_seizure_detection_counter += 1
+                else:
+                    self.consecutive_seizure_detection_counter = 0
             self.seizure_start = time.time()
 
         # Return the annotated frame and whether the detection counter is over 30
@@ -73,12 +85,14 @@ class TorticollisSeizureAnalyzer:
     def reset_detection_counter(self):
         self.torticollis_detection_counter = 0
         self.seizure_detection_counter = 0
+        self.consecutive_seizure_detection_counter = 0
+        self.consecutive_torticollis_detection_counter = 0
 
-    def get_torticollis_detected(self) -> bool:
-        return self.torticollis_detection_counter > 30
+    def get_torticollis_detected(self):
+        return self.torticollis_detection_counter > 30 and self.consecutive_torticollis_detection_counter > 20
 
-    def get_seizure_detected(self) -> bool:
-        return self.seizure_detection_counter > 30
+    def get_seizure_detected(self):
+        return self.seizure_detection_counter > 30 and self.consecutive_seizure_detection_counter > 20
     
     def process_seizure(self, frame, model_results) -> tuple:
         current_time = time.time()

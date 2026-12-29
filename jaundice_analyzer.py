@@ -20,6 +20,7 @@ class JaundiceAnalyzer:
         
         self.YELLOW_THRESHOLD = 1.75
         self.detection_counter = 0
+        self.consecutive_detection_counter = 0
         self.start = time.time()
 
     def analyze_detections(self, frame) -> tuple:
@@ -29,6 +30,10 @@ class JaundiceAnalyzer:
 
         if status == "Elevated":
             self.detection_counter += 1
+            if self.consecutive_detection_counter > 0:
+                self.consecutive_detection_counter += 1
+        else:
+            self.consecutive_detection_counter = 0
 
         return annotated_frame, self.get_detected()
     
@@ -131,7 +136,8 @@ class JaundiceAnalyzer:
         return frame, (len(active_sites), status)
     
     def get_detected(self):
-        return self.detection_counter > 30
+        return self.detection_counter > 30 and self.consecutive_detection_counter > 20
     
     def reset_detection_counter(self):
         self.detection_counter = 0
+        self.consecutive_detection_counter = 0
