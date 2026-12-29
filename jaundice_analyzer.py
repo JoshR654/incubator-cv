@@ -30,8 +30,7 @@ class JaundiceAnalyzer:
 
         if status == "Elevated":
             self.detection_counter += 1
-            if self.consecutive_detection_counter > 0:
-                self.consecutive_detection_counter += 1
+            self.consecutive_detection_counter += 1
         else:
             self.consecutive_detection_counter = 0
 
@@ -73,6 +72,7 @@ class JaundiceAnalyzer:
         
         active_sites = []
         mask_active = False
+        bili_scores = [None, None, None]
 
         if results_face and results_face.multi_face_landmarks:
             face = results_face.multi_face_landmarks[0]
@@ -90,8 +90,9 @@ class JaundiceAnalyzer:
                     continue
                 
                 score = self.get_bili_score(roi, sensitivity_boost=1.0)
-                if score > 0.10: # Threshold for Eye Yellowing
+                if score > 0.3: # Threshold for Eye Yellowing
                     eye_vals.append(score)
+                    bili_scores[0] = score
                     cv2.rectangle(frame, (px-2, py-2), (px+2, py+2), (0, 255, 0), 1)
             
             if len(eye_vals) >= 1: active_sites.append("EYE")
@@ -102,8 +103,10 @@ class JaundiceAnalyzer:
                 px, py = int(face.landmark[idx].x*w), int(face.landmark[idx].y*h)
                 roi = frame[max(0,py-4):min(h,py+4), max(0,px-4):min(w,px+4)].astype(float)
                 # Ears are skin, so they need a higher threshold (1.50)
-                if self.get_bili_score(roi) > 0.125:
+                score = self.get_bili_score(roi)
+                if score > 0.3:
                     ear_triggered = True
+                    bili_scores[1] = score
                     cv2.circle(frame, (px, py), 5, (255, 255, 0), 1)
             if ear_triggered: active_sites.append("EAR")
 
@@ -114,8 +117,10 @@ class JaundiceAnalyzer:
                 for idx in [8, 12]: # Index and Middle fingertips
                     px, py = int(hand.landmark[idx].x*w), int(hand.landmark[idx].y*h)
                     roi = frame[max(0,py-4):min(h,py+4), max(0,px-4):min(w,px+4)].astype(float)
-                    if self.get_bili_score(roi) > 0.1:
+                    score = self.get_bili_score(roi)
+                    if score > 0.2:
                         nail_triggered = True
+                        bili_scores[2] = score
                         cv2.circle(frame, (px, py), 5, (0, 255, 255), 1)
             if nail_triggered: active_sites.append("NAIL")
 
@@ -130,8 +135,17 @@ class JaundiceAnalyzer:
             cv2.putText(frame, "EYE MASK DETECTED", (10, 90), 1, 1.2, (0, 0, 255), 2)
             if not is_jaundice: status = "MASKED / MONITORING SKIN"
 
+        # rounds scores so they don't take up the whole screen
+        for i in range(3):
+            if bili_scores[i] is None:
+                bili_scores[i] = "Not Read"
+            else:
+                bili_scores[i] = round(bili_scores[i],3)
+            
         cv2.putText(frame, f"Sites Triggered: {len(active_sites)}", (10, 30), 1, 1.2, color, 2)
         cv2.putText(frame, f"Status: {status}", (10, 60), 1, 1.2, color, 2)
+
+        cv2.putText(frame, f"Bili Score: Eyes: {bili_scores[0]}, Ears: {bili_scores[1]}, Fingertips: {bili_scores[2]}", (10,90), 1,1.2, color, 2)
         
         return frame, (len(active_sites), status)
     
