@@ -91,7 +91,7 @@ class JaundiceAnalyzer:
                     continue
                 
                 score = self.get_bili_score(roi, sensitivity_boost=1.0)
-                if score > 0.25: # Threshold for Eye Yellowing
+                if score > 0.3: # Threshold for Eye Yellowing
                     eye_vals.append(score)
                     bili_scores[0] = score
                     cv2.rectangle(frame, (px-2, py-2), (px+2, py+2), (0, 255, 0), 1)
@@ -105,7 +105,7 @@ class JaundiceAnalyzer:
                 roi = frame[max(0,py-4):min(h,py+4), max(0,px-4):min(w,px+4)].astype(float)
                 # Ears are skin, so they need a higher threshold (1.50)
                 score = self.get_bili_score(roi)
-                if score > 0.25:
+                if score > 0.3:
                     ear_triggered = True
                     bili_scores[1] = score
                     cv2.circle(frame, (px, py), 5, (255, 255, 0), 1)
