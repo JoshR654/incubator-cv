@@ -2,7 +2,7 @@
 
 ## Overview
 
-NOVA is a project designed to assist neonatal care nurses, screening and providing detection information for four neonatal disorders: torticollis, jaundice, respiratory distress, and seizures. This detection information provides critical screening assistance to overworked nurses, as symptoms are first recognized by NOVA, and then nurses are alerted. These alerts are visible both on the NOVA interface and on the mobile app (which is contained within the incubator-mobile repository). NOVA physically contains 3 cameras: 1 pointed from the top edge downwards at an angle, which runs the jaundice detections; one facing from the side onto the neonate's abdomen, which is used for respiratory distress; and the last one pointing straight down from the top of the incubator, which is used for seizures and torticollis detections. 
+NOVA is a project designed to assist neonatal care nurses, screening and providing detection information for four neonatal disorders: torticollis, jaundice, respiratory distress, and seizures. This detection information provides critical screening assistance to overworked nurses, as symptoms are first recognized by NOVA, and then nurses are alerted. These alerts are visible both on the NOVA interface and on the mobile app (which is contained within the incubator-mobile repository). NOVA physically contains 2 cameras: one pointed directly downwards for torticollis, seizure, and jaundice monitoring, and one pointed at the neonate’s side for monitoring respiratory distress.. 
 
 ## Contributors
 
