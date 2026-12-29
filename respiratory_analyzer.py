@@ -19,6 +19,7 @@ class RespiratoryAnalyzer:
 
         # Detection tracking variables
         self.detection_counter = 0
+        self.consecutive_detection_counter = 0
         self.start = time.time()
         
     def analyze_detections(self, frame) -> tuple:
@@ -33,6 +34,10 @@ class RespiratoryAnalyzer:
             status = results[1][0]
             if self.assign_detection_state(status):
                 self.detection_counter += 1
+                if self.consecutive_detection_counter > 0:
+                    self.consecutive_detection_counter += 1
+                else:
+                    self.consecutive_detection_counter = 0
             self.start = time.time()
 
         # Return the annotated frame and whether the detection counter is over 30
@@ -144,7 +149,8 @@ class RespiratoryAnalyzer:
         return "ok", "Stable rhythm"
     
     def get_detected(self):
-        return self.detection_counter > 30
+        return self.detection_counter > 30 and self.consecutive_detection_counter > 20
     
     def reset_detection_counter(self):
         self.detection_counter = 0
+        self.consecutive_detection_counter = 0

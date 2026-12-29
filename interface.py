@@ -405,7 +405,7 @@ class VideoWorker(QThread):
 
             for analyzer in self.analyzers:
                 try:
-                    processed_output, result = analyzer.analyze_single_frame(processed_output)
+                    processed_output, result = analyzer.analyze_detections(processed_output)
                     
                     # Handle Signal Updates
                     if "Torticollis" in analyzer.__class__.__name__:
