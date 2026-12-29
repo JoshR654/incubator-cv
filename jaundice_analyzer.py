@@ -30,8 +30,7 @@ class JaundiceAnalyzer:
 
         if status == "Elevated":
             self.detection_counter += 1
-            if self.consecutive_detection_counter > 0:
-                self.consecutive_detection_counter += 1
+            self.consecutive_detection_counter += 1
         else:
             self.consecutive_detection_counter = 0
 
