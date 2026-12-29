@@ -595,6 +595,8 @@ class NeonatalApp(QMainWindow):
                     analyzer_list = [self.analyzers[task]]
                     if task == "shared":
                         analyzer_list = [self.analyzers["torticollis"], self.analyzers["jaundice"]]
+                    else:
+                        analyzer_list = [self.analyzers[task]]
                     
                     worker = VideoWorker(new_id, task, analyzer_list)
                     worker.image_update.connect(self.update_screen)

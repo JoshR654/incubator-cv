@@ -46,7 +46,7 @@ class TorticollisSeizureAnalyzer:
             annotated_frame = results[0]
             # If the reading comes back positive, add to the detection counter
             if results[1]:
-                self.torticollis_detection_counterdetection_counter += 1
+                self.torticollis_detection_counter += 1
                 if self.consecutive_torticollis_detection_counter > 0:
                     self.consecutive_torticollis_detection_counter += 1
                 else:
