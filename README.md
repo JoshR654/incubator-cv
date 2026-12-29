@@ -37,7 +37,7 @@ The respiratory motion monitoring starts by defining a chest region with a width
 
 ### Seizure Monitoring
 
-The seizure monitoring uses the same YOLO-labeled image as the torticollis pipeline, but uses the knees and ankles as key anatomical landmarks. Over the course of multiple frames, the euclidian distance between the limbs current and previous positions is tracked. The average displacement of the limbs is then divided by the time elapsed between frames, and unusually high limb activity can be identified if the calculated velocity is past the threshold of 10 pixels/second.
+The seizure monitoring uses the same YOLO-labeled image as the torticollis pipeline, but uses the wrists and ankles as key anatomical landmarks. Over the course of multiple frames, the euclidian distance between the limbs current and previous positions is tracked. The average displacement of the limbs is then divided by the time elapsed between frames, and unusually high limb activity can be identified if the calculated velocity is past the threshold of 10 pixels/second.
 
 ### Desktop Interface and Mobile Integration
 
